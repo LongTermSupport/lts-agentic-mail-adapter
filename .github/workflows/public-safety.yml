@@ -1,0 +1,49 @@
+name: Public safety
+
+# Keeps this public repository free of secrets and install-specific names, with go-qa-ci's
+# reusable public-safety workflow at the commit ci.yml and qa/go.mod pin. Its two jobs report the
+# required checks below (keep them in step with .github/actions-qa-ci.yml's requiredChecks):
+#
+#   public-safety / Secret scan (gitleaks)            secrets, over the tree and the whole history,
+#                                                      with the gitleaks release go-qa-ci pins.
+#   public-safety / Denylist scan (tree and history)  the denylist over the tree, every ref, commit,
+#                  identity and tag message, and a pull request's title and body. The terms come
+#                  from the PRIVATE_TERMS repository secret at run time and are never printed; a
+#                  run without the secret (unset, or a pull request from a fork) fails rather than
+#                  passing unchecked.
+#
+# It runs on every push of any branch or tag and on every pull request, with no path filter,
+# documentation-only pushes included: a leak in documentation is still a leak, and plans, journals
+# and READMEs are where a name is most likely to be written. actionsqaci.docsOnlyPush is excepted
+# for this workflow in .github/actions-qa-ci.yml (the owner's decision,
+# LongTermSupport/lts-agentic-go-kit issue 2).
+#
+# A push or pull request is scanned for the commits it adds (the owner's rule, Q167); a weekly
+# scheduled run audits every ref, commit, identity and tag message, and a red scheduled run is the
+# report: nothing waits on it and no branch protection requires it. A schedule runs only from the
+# default branch, so it starts after this file is on main.
+on:
+  push:
+    branches: ["**"]
+    tags: ["**"]
+  pull_request:
+  schedule:
+    - cron: "41 3 * * 1"
+
+permissions: {}
+
+# Every push is scanned in a group of its own, so a newer push never cancels or replaces it and
+# every commit main holds keeps its verdict; runs of one pull request collapse.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  public-safety:
+    permissions:
+      contents: read
+    uses: LongTermSupport/go-qa-ci/.github/workflows/reusable-public-safety.yml@e01d4d7d68c1c5928389a90db49793e7adf3e2b6
+    with:
+      go-qa-ci-ref: e01d4d7d68c1c5928389a90db49793e7adf3e2b6
+    secrets:
+      PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}

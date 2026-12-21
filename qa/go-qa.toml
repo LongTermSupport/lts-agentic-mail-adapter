@@ -1,0 +1,11 @@
+# go-qa configuration (go-qa-ci, pinned by the tool directive of qa/go.mod).
+#
+# Run from the repository root:  go -C qa tool go-qa --root .. run
+# The defaults are go-qa-ci's (its README, "Configuration"); only what differs is set here.
+
+# qa holds only the tool directive (qa/go.mod) and no Go code, so the root module is the only module
+# the gate judges. When qa gains code (project rules), list it here: modules = ["qa"].
+
+[coverage]
+# The floor every package of this module meets, as in lts-agentic-teamchat.
+fail_under_statements = 90

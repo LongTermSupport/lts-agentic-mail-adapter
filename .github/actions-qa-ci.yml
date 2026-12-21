@@ -1,0 +1,43 @@
+version: 1
+# The status checks branch protection requires on main: each is a check of
+# .github/workflows/ci.yml or .github/workflows/public-safety.yml, both of which run on
+# pull_request as well as on push. A job that calls a go-qa-ci reusable workflow reports each of
+# its jobs as `<caller job> / <inner job>` (go-qa-ci docs/consumer-starter.md).
+requiredChecks:
+  - context: go-qa / Scope
+    branch: default
+  - context: go-qa / go-qa (ubuntu-24.04)
+    branch: default
+  - context: go-qa / go-qa (ubuntu-24.04-arm)
+    branch: default
+  - context: cross-build / Scope
+    branch: default
+  - context: cross-build / Cross build (ubuntu-24.04)
+    branch: default
+  - context: cross-build / Cross build (ubuntu-24.04-arm)
+    branch: default
+  - context: actions-qa-ci
+    branch: default
+  - context: public-safety / Secret scan (gitleaks) (ubuntu-24.04)
+    branch: default
+  - context: public-safety / Secret scan (gitleaks) (ubuntu-24.04-arm)
+    branch: default
+  - context: public-safety / Denylist scan (tree and history) (ubuntu-24.04)
+    branch: default
+  - context: public-safety / Denylist scan (tree and history) (ubuntu-24.04-arm)
+    branch: default
+# Both workflows run on every push, documentation-only pushes included: the owner's decision,
+# LongTermSupport/lts-agentic-go-kit issue 2, which covers all three extracted repositories. These two
+# entries become docsOnly.exempt entries once an actions-qa-ci release supports that key
+# (Plan 00001 Task 5.3); the released v0.2.0 reads exceptions only.
+exceptions:
+  - id: actionsqaci.docsOnlyPush
+    path: .github/workflows/ci.yml
+    hazard: "A push that changes only documentation starts a CI run"
+    scope: "Only the CI workflow, which runs on every push because branch protection requires its jobs on every commit main moves to; on a docs-only push go-qa-ci's Scope jobs find documentation only, go-qa runs only its repo-wide defences (seconds) and the cross build's steps skip, so every required check still reports under its own name"
+    decision: https://github.com/LongTermSupport/lts-agentic-go-kit/issues/2
+  - id: actionsqaci.docsOnlyPush
+    path: .github/workflows/public-safety.yml
+    hazard: "A push that changes only documentation starts the gitleaks and public-safety denylist scans of the tree and the whole history"
+    scope: "Only the public-safety workflow, because plans, journals and READMEs are where an install-specific name is most likely written"
+    decision: https://github.com/LongTermSupport/lts-agentic-go-kit/issues/2

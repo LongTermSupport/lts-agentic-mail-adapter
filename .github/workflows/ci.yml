@@ -1,0 +1,199 @@
+name: CI
+
+# The gate main moves on. Work is pushed to ci/<topic>; main lands only a signed merge commit
+# (--no-ff) made on a ci/ branch, so every check below passes on the merge commit itself; branch
+# protection requires the checks by name (keep the names in step with
+# .github/actions-qa-ci.yml's requiredChecks). go-qa and cross-build are go-qa-ci's reusable
+# workflows, pinned to one go-qa-ci commit, the same one in every `uses:`, in public-safety.yml and
+# in the tool directive of qa/go.mod (go-qa-ci docs/consumer-starter.md). A called job reports its
+# checks as `<caller job> / <inner job>`:
+#
+#   go-qa / Scope, go-qa / go-qa (ubuntu-24.04), go-qa / go-qa (ubuntu-24.04-arm)
+#                  go-qa-ci's go-qa run (qa/go-qa.toml) on amd64 and arm64: format, golangci-lint,
+#                  the analyzers, dead code, govulncheck, module files, build, go test -race, the
+#                  90 percent coverage floor and the project stages. The tool directive is in
+#                  qa/go.mod, so go-qa runs from qa/ with the root as --root.
+#   cross-build / Scope, cross-build / Cross build (ubuntu-24.04), cross-build / Cross build (ubuntu-24.04-arm)
+#                  every package built static (CGO_ENABLED=0) for linux/amd64 and linux/arm64, on a
+#                  runner of each architecture (go-qa-ci runs every reusable workflow on both by default)
+#   actions-qa-ci  the workflows themselves, judged on a runner of each architecture (the judge job's
+#                  matrix) when something that judges them changed (the scope job decides; a skipped
+#                  judge passes the check, which fails for any other result of a leg)
+# The leak scans are .github/workflows/public-safety.yml, which runs on every push of any branch or tag.
+#
+# CI proves the change safe and tests nothing the change did not touch. Every push starts a run,
+# because branch protection needs the checks on every commit main moves to (the
+# actionsqaci.docsOnlyPush exception in .github/actions-qa-ci.yml). Each reusable workflow's Scope
+# job decides how much runs: a docs-only change runs go-qa's repo-wide defences only (seconds) and
+# skips the cross build's steps; a code change runs go-qa's diff mode (the changed packages and
+# their importers); the full suite runs on a change to a workflow, qa/, go.mod, go.sum or a
+# golangci configuration, a release tag, a release/** branch or a pull request from one, a manual
+# run, the nightly schedule and every push to main. A latent failure (a test that only a full run
+# reaches, or one that races a later change) is then found at the merge that lets it in or within a
+# day, not by the next change that happens to touch qa/ . The scope input of both
+# reusable workflows is `full` for a push to main and `auto` otherwise. A red run of main, pushed or
+# scheduled, is reported by the main-red job below.
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions: {}
+
+# Every push runs in a group of its own, so a newer push never cancels or replaces it and every
+# commit main holds has a verdict; runs of one pull request collapse.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go-qa:
+    permissions:
+      contents: read
+    uses: LongTermSupport/go-qa-ci/.github/workflows/reusable-go-qa.yml@e01d4d7d68c1c5928389a90db49793e7adf3e2b6
+    with:
+      scope: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'full' || 'auto' }}
+      module-dir: qa
+      command: go tool go-qa --root .. run
+      go-version-file: go.mod
+      # The root module has no dependency yet, so no go.sum; qa/go.sum keys the cache.
+      cache-dependency-path: qa/go.sum
+
+  cross-build:
+    permissions:
+      contents: read
+    uses: LongTermSupport/go-qa-ci/.github/workflows/reusable-cross-build.yml@e01d4d7d68c1c5928389a90db49793e7adf3e2b6
+    with:
+      scope: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'full' || 'auto' }}
+      commands: ./...
+      tool-dir: qa
+      cache-dependency-path: qa/go.sum
+
+  # The scope gate (actions-qa scope, the standard of actionsqaci.scopedRun): the go-qa and
+  # cross-build workflows scope themselves, so this answer decides the actions-qa-ci job, which a
+  # change to documentation alone skips (a skipped job counts as passed for the required check).
+  scope:
+    name: Scope of the change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.gate.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: LongTermSupport/actions-qa-ci@1ad60094b77f0543260fc5ae1360a25b7c7b3e15 # v0.5.0
+        with:
+          args: version
+      - name: Decide the scope of the change
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # A pull request is measured from its base, a push to the default branch from the push
+          # before it, any other push from its merge base with the default branch. No base to
+          # compare with: no files, which scope reads as unknown-change and runs in full.
+          base="$PR_BASE"
+          if [ "$EVENT" = push ]; then
+            if [ "$REF" = "refs/heads/$DEFAULT" ]; then
+              base="$BEFORE"
+            else
+              base="$(git merge-base "origin/$DEFAULT" "$GITHUB_SHA" 2>/dev/null || true)"
+            fi
+          fi
+          changed=""
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only --no-renames "$base" "$GITHUB_SHA")"
+          fi
+          printf '%s\n' "$changed" |
+            actions-qa scope --event "$EVENT" --ref "$REF" --head-ref "$HEAD_REF" --title "$TITLE" >> "$GITHUB_OUTPUT"
+
+  judge:
+    name: Judge the workflows
+    needs: scope
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    # The workflows are judged when something that judges them changed (a workflow, qa/, go.mod, a
+    # release, a manual or scheduled run), not for documentation or code that leaves them alone.
+    # A failed gate leaves the scope empty, which is neither, so the job runs.
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'changed' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Judge the workflows
+        uses: LongTermSupport/actions-qa-ci@1ad60094b77f0543260fc5ae1360a25b7c7b3e15 # v0.5.0
+
+  # The one check branch protection requires for the judging: a matrix job's check runs carry the
+  # runner as a suffix, so no plain name is theirs (actionsqaci.requiredChecks). It passes when
+  # every leg passed, or when the scope gate skipped them all, and fails for any other result: a
+  # leg that failed, was cancelled or never reported is no verdict.
+  actions-qa-ci:
+    name: actions-qa-ci
+    needs: judge
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every leg passed or the gate skipped them
+        env:
+          RESULT: ${{ needs.judge.result }}
+        run: |
+          set -euo pipefail
+          case "$RESULT" in
+            success | skipped) ;;
+            *) echo "the judging of the workflows ended $RESULT" >&2; exit 1 ;;
+          esac
+
+  # Where a red run of main is reported : one open issue titled below, opened by the first
+  # red run of a push to main or of the nightly schedule and commented on by each red run after it
+  # until a person closes it. A failure that is only a red check on a commit is read when someone
+  # looks; this puts it where the team reads. A run that was cancelled or ended with no result is no
+  # verdict, and is reported like a failure.
+  main-red:
+    name: Report a red main
+    needs: [go-qa, cross-build, actions-qa-ci]
+    if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the issue, or comment on the one that is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          title="main is red: a full-suite run failed"
+          body="A $EVENT run of main at $SHA did not pass: $RUN_URL"
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
