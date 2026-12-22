@@ -7,6 +7,10 @@ allow-list. It holds no model, and no credential is kept in this repository: eve
 deploy time.
 
 Status: planning. The plan is [CLAUDE/Plan/00001-mail-adapter/PLAN.md](CLAUDE/Plan/00001-mail-adapter/PLAN.md);
-nothing is built yet.
+only the repository setup is built.
+
+CI status: the Denylist check of the public-safety workflow is red until the owner sets the
+`PRIVATE_TERMS` repository secret (a run without it fails by design, and the check is not weakened);
+`main` is not protected yet, which is also the owner's.
 
 Licence: MIT.

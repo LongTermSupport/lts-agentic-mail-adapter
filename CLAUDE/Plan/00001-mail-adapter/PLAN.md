@@ -52,3 +52,7 @@ Every task is built test first, and each slice is reviewed by go-qa-ci before it
 
 The room seat, the mail rooms and the delivery to seats live in lts-agentic-teamchat. The owner's open
 items (the security review of the contract, the go-live approval) stay the owner's.
+
+This repository follows the owner's CI decision recorded in lts-agentic-go-kit issue 2 (a docs-only
+push passes at once, CI tests only what changed, the full suite runs at release points), as the three
+extracted repositories do. The `PRIVATE_TERMS` secret and the protection of `main` are the owner's.

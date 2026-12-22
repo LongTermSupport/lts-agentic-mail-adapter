@@ -27,7 +27,8 @@ requiredChecks:
   - context: public-safety / Denylist scan (tree and history) (ubuntu-24.04-arm)
     branch: default
 # Both workflows run on every push, documentation-only pushes included: the owner's decision,
-# LongTermSupport/lts-agentic-go-kit issue 2, which covers all three extracted repositories. These two
+# LongTermSupport/lts-agentic-go-kit issue 2, a general rule recorded for the three extracted repositories,
+# which this repository follows by the same reasoning (same CI design). These two
 # entries become docsOnly.exempt entries once an actions-qa-ci release supports that key
 # (Plan 00001 Task 5.3); the released v0.2.0 reads exceptions only.
 exceptions:
