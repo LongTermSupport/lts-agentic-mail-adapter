@@ -22,7 +22,6 @@ func TestSchemeShapedTextIsDefanged(t *testing.T) {
 		"ftp://h/x":                 "ftp[:]//h/x",
 		"vbscript:x":                "vbscript[:]x",
 		"file:///etc/x":             "file[:]///etc/x",
-		"blob:abc":                  "blob[:]abc",
 		"javascript:alert(1)":       "javascript[:]alert(1)",
 	}
 	for text, want := range tests {

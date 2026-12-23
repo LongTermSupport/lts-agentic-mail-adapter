@@ -134,8 +134,8 @@ var textSwaps = []textSwap{
 	{from: "data:", to: "data[:]", fold: true, bounded: true, when: dataURLShape},
 	{from: "javascript:", to: "javascript[:]", fold: true, bounded: true},
 	{from: "vbscript:", to: "vbscript[:]", fold: true, bounded: true},
-	{from: "file:", to: "file[:]", fold: true, bounded: true},
-	{from: "blob:", to: "blob[:]", fold: true, bounded: true},
+	{from: "file:", to: "file[:]", fold: true, bounded: true, when: fileURLShape},
+	{from: "blob:", to: "blob[:]", fold: true, bounded: true, when: blobURLShape},
 	{from: "![", to: "! ["},
 	{from: "](", to: "] ("},
 }
@@ -148,6 +148,16 @@ func dataURLShape(rest string) bool {
 	}
 	n := charsetLen(rest, isSchemeByte)
 	return n > 0 && n < len(rest) && rest[n] == '/'
+}
+
+// fileURLShape says what follows "file:" is a path: a slash, as in file:/x or file:///x.
+func fileURLShape(rest string) bool {
+	return strings.HasPrefix(rest, "/")
+}
+
+// blobURLShape says what follows "blob:" is an http or https URL.
+func blobURLShape(rest string) bool {
+	return strings.HasPrefix(rest, "http")
 }
 
 // swapAt returns the rewrite that applies at s[i], if any; low is s lower-cased.

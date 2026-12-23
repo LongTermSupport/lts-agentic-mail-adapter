@@ -213,11 +213,22 @@ var scaleFuncs = map[string][]int{
 // so a matrix that collapses another way is kept.
 func zeroScale(v string) bool {
 	for fn, at := range scaleFuncs {
-		i := strings.Index(v, fn)
-		if i < 0 {
-			continue
+		if zeroCall(v, fn, at) {
+			return true
 		}
-		args := v[i+len(fn):]
+	}
+	return false
+}
+
+// zeroCall says any occurrence of the function fn in v scales to nothing.
+func zeroCall(v, fn string, at []int) bool {
+	for rest := v; ; {
+		i := strings.Index(rest, fn)
+		if i < 0 {
+			return false
+		}
+		args := rest[i+len(fn):]
+		rest = args
 		if end := strings.IndexByte(args, ')'); end >= 0 {
 			args = args[:end]
 		}
@@ -225,7 +236,6 @@ func zeroScale(v string) bool {
 			return true
 		}
 	}
-	return false
 }
 
 // zeroArg says one of the chosen arguments (all of them when at is nil) is zero.
