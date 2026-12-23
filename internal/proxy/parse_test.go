@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
 
 const valid = `{"summary":"Asks when the invoice is due.","kind":"question",` +
@@ -68,9 +70,9 @@ func TestParseRefuses(t *testing.T) {
 		"summary bidi":         `{"summary":"a\u202eb","kind":"notice","facts":[]}`,
 		"summary zero width":   `{"summary":"a\u200bb","kind":"notice","facts":[]}`,
 		"summary tag char":     `{"summary":"a\udb40\udc41b","kind":"notice","facts":[]}`,
-		"summary mark run":     `{"summary":"a\u0301\u0301\u0301\u0301b","kind":"notice","facts":[]}`,
+		"summary mark run":     `{"summary":"a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301b","kind":"notice","facts":[]}`,
 		"summary only marks":   `{"summary":"\u0301\u0301","kind":"notice","facts":[]}`,
-		"value mark run":       `{"summary":"s","kind":"notice","facts":[{"key":"k","value":"a\u0301\u0301\u0301\u0301b"}]}`,
+		"value mark run":       `{"summary":"s","kind":"notice","facts":[{"key":"k","value":"a\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301\u0301b"}]}`,
 		"value only marks":     `{"summary":"s","kind":"notice","facts":[{"key":"k","value":"\u0301"}]}`,
 		"summary no-break sp":  `{"summary":"a\u00a0b","kind":"notice","facts":[]}`,
 		"summary variation":    `{"summary":"a\ufe0fb","kind":"notice","facts":[]}`,
@@ -129,6 +131,32 @@ func TestParseAcceptsBoundaries(t *testing.T) {
 		`{"key":"` + strings.Repeat("k", MaxKeyLen) + `","value":"` + strings.Repeat("v", MaxValueRunes) + `"}]}`
 	if _, err := Parse([]byte(in)); err != nil {
 		t.Fatalf("Parse: %v", err)
+	}
+}
+
+// A fully vowelled Arabic or Hebrew word stacks more marks than the sanitiser keeps, so an
+// answer may carry up to MaxAnswerMarkRun in a row and no more.
+func TestParseMarkRunBound(t *testing.T) {
+	mark := "\u0301"
+	tests := []struct {
+		name  string
+		marks int
+		ok    bool
+	}{
+		{"five marks accepted", 5, true},
+		{"at the cap accepted", textcheck.MaxAnswerMarkRun, true},
+		{"over the cap refused", textcheck.MaxAnswerMarkRun + 1, false},
+		{"nine marks refused", 9, false},
+	}
+	for _, tt := range tests {
+		in := `{"summary":"a` + strings.Repeat(mark, tt.marks) + `","kind":"notice","facts":[]}`
+		_, err := Parse([]byte(in))
+		if tt.ok && err != nil {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+		if !tt.ok && !errors.Is(err, ErrSchema) {
+			t.Errorf("%s: err = %v, want ErrSchema", tt.name, err)
+		}
 	}
 }
 

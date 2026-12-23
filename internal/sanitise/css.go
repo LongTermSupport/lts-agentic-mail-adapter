@@ -198,19 +198,48 @@ func zeroValue(v string) bool {
 	return num != "" && strings.Trim(num, "0.") == ""
 }
 
-// zeroScale says a transform scales to nothing: scale, scalex or scaley with a zero first
-// argument.
+// scaleFuncs maps a transform function that scales to the positions of its arguments that
+// scale an axis; a nil list means every argument does.
+var scaleFuncs = map[string][]int{
+	"scale(":   nil,
+	"scalex(":  nil,
+	"scaley(":  nil,
+	"scale3d(": nil,
+	"matrix(":  {0, 3},
+}
+
+// zeroScale says a transform scales to nothing: a scale, scalex, scaley or scale3d with any
+// zero argument, or a matrix whose a or d component is zero. The determinant is not computed,
+// so a matrix that collapses another way is kept.
 func zeroScale(v string) bool {
-	for _, fn := range []string{"scale(", "scalex(", "scaley("} {
+	for fn, at := range scaleFuncs {
 		i := strings.Index(v, fn)
 		if i < 0 {
 			continue
 		}
 		args := v[i+len(fn):]
-		if end := strings.IndexAny(args, ",)"); end >= 0 {
+		if end := strings.IndexByte(args, ')'); end >= 0 {
 			args = args[:end]
 		}
-		if zeroValue(strings.TrimSpace(args)) {
+		if zeroArg(strings.Split(args, ","), at) {
+			return true
+		}
+	}
+	return false
+}
+
+// zeroArg says one of the chosen arguments (all of them when at is nil) is zero.
+func zeroArg(args []string, at []int) bool {
+	if at == nil {
+		for _, a := range args {
+			if zeroValue(strings.TrimSpace(a)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, i := range at {
+		if i < len(args) && zeroValue(strings.TrimSpace(args[i])) {
 			return true
 		}
 	}

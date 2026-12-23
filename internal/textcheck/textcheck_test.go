@@ -64,6 +64,19 @@ func TestMarkRunTooLong(t *testing.T) {
 	}
 }
 
+func TestMarkRunLongerThan(t *testing.T) {
+	mark := "\u0301"
+	if MaxAnswerMarkRun <= MaxMarkRun {
+		t.Fatalf("MaxAnswerMarkRun %d must exceed MaxMarkRun %d", MaxAnswerMarkRun, MaxMarkRun)
+	}
+	if MarkRunLongerThan("a"+strings.Repeat(mark, 5), MaxAnswerMarkRun) {
+		t.Error("5 marks must be within the answer cap")
+	}
+	if !MarkRunLongerThan("a"+strings.Repeat(mark, MaxAnswerMarkRun+1), MaxAnswerMarkRun) {
+		t.Error("one over the answer cap must be longer")
+	}
+}
+
 func TestHasBase(t *testing.T) {
 	tests := map[string]bool{
 		"":             false,

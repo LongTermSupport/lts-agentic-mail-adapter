@@ -118,21 +118,36 @@ func defang(u string) string {
 }
 
 // textSwap is one rewrite of defangText. A bounded swap only applies where the scheme does not
-// continue a word, so metadata: is left alone.
+// continue a word, so metadata: is left alone. A swap with a when test also needs what follows
+// the match (lower-cased) to pass it, so prose such as "Data: Q3 report" is left alone.
 type textSwap struct {
 	from, to string
 	bounded  bool
 	fold     bool
+	when     func(rest string) bool
 }
 
 var textSwaps = []textSwap{
 	{from: "https://", to: "hxxps://", fold: true},
 	{from: "http://", to: "hxxp://", fold: true},
-	{from: "ftp:", to: "ftp[:]", fold: true, bounded: true},
-	{from: "data:", to: "data[:]", fold: true, bounded: true},
+	{from: "ftp://", to: "ftp[:]//", fold: true, bounded: true},
+	{from: "data:", to: "data[:]", fold: true, bounded: true, when: dataURLShape},
 	{from: "javascript:", to: "javascript[:]", fold: true, bounded: true},
+	{from: "vbscript:", to: "vbscript[:]", fold: true, bounded: true},
+	{from: "file:", to: "file[:]", fold: true, bounded: true},
+	{from: "blob:", to: "blob[:]", fold: true, bounded: true},
 	{from: "![", to: "! ["},
 	{from: "](", to: "] ("},
+}
+
+// dataURLShape says what follows "data:" is the start of a data URL: a media type (word/word),
+// ";base64" or a comma.
+func dataURLShape(rest string) bool {
+	if strings.HasPrefix(rest, ",") || strings.HasPrefix(rest, ";base64") {
+		return true
+	}
+	n := charsetLen(rest, isSchemeByte)
+	return n > 0 && n < len(rest) && rest[n] == '/'
 }
 
 // swapAt returns the rewrite that applies at s[i], if any; low is s lower-cased.
@@ -148,13 +163,16 @@ func swapAt(s, low string, i int) (textSwap, bool) {
 		if w.bounded && i > 0 && isAlnum(s[i-1]) {
 			continue
 		}
+		if w.when != nil && !w.when(low[i+len(w.from):]) {
+			continue
+		}
 		return w, true
 	}
 	return textSwap{}, false
 }
 
-// defangText makes the bare http, https, ftp, data and javascript URLs of running text inert
-// the same way, and breaks the markdown image and link syntax so a renderer that did parse the
+// defangText makes the bare http, https, ftp, data, javascript, vbscript, file and blob URLs
+// of running text inert the same way, and breaks the markdown image and link syntax so a renderer that did parse the
 // text would find no link.
 func (r *run) defangText(s string) string {
 	low := asciiLower(s)

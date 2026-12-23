@@ -84,6 +84,7 @@ func TestOverDroppingIsIntended(t *testing.T) {
 	tests := []struct{ name, html string }{
 		{"hide rule under media hides the class everywhere", `<style>@media print{.x{display:none}}</style><p class="x">words</p>`},
 		{"bare tag rule hides every such element", `<style>body{color:#fff}</style><body>words</body>`},
+		{"hide rule inside an mso conditional comment still counts", `<!--[if mso]><style>.x{display:none}</style><![endif]--><p class="x">words</p>`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

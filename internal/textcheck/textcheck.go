@@ -8,15 +8,26 @@ import "unicode"
 // MaxMarkRun is the most combining marks (category Mn) kept or allowed in a row.
 const MaxMarkRun = 3
 
+// MaxAnswerMarkRun is the most combining marks the proxy-answer check allows in a row. It is
+// higher than MaxMarkRun because a fully vowelled Arabic or Hebrew word legitimately stacks
+// four or more marks on one letter; the sanitiser, which cuts mail text, keeps its tighter
+// bound, while an answer is only refused when the run is far past anything a language needs.
+const MaxAnswerMarkRun = 8
+
 // MarkRunTooLong says s holds more than MaxMarkRun combining marks in a row.
 func MarkRunTooLong(s string) bool {
+	return MarkRunLongerThan(s, MaxMarkRun)
+}
+
+// MarkRunLongerThan says s holds more than limit combining marks in a row.
+func MarkRunLongerThan(s string, limit int) bool {
 	n := 0
 	for _, r := range s {
 		if !unicode.Is(unicode.Mn, r) {
 			n = 0
 			continue
 		}
-		if n++; n > MaxMarkRun {
+		if n++; n > limit {
 			return true
 		}
 	}

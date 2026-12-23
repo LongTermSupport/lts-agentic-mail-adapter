@@ -275,8 +275,8 @@ func checkText(what, s string, minRunes, maxRunes int) error {
 	if strings.TrimSpace(s) == "" || !textcheck.HasBase(s) {
 		return refuse("%s is blank", what)
 	}
-	if textcheck.MarkRunTooLong(s) {
-		return refuse("%s holds more than %d combining marks in a row", what, textcheck.MaxMarkRun)
+	if textcheck.MarkRunLongerThan(s, textcheck.MaxAnswerMarkRun) {
+		return refuse("%s holds more than %d combining marks in a row", what, textcheck.MaxAnswerMarkRun)
 	}
 	return nil
 }
