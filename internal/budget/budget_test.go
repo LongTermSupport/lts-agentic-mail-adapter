@@ -60,6 +60,9 @@ func TestNewRejectsInvalidLimits(t *testing.T) {
 		"inbox above total":  {PerDay: 5, PerInboxPerDay: 6},
 		"negative reserve":   {PerDay: 5, PerInboxPerDay: 2, Reserve: -1},
 		"reserve is all":     {PerDay: 5, PerInboxPerDay: 2, Reserve: 5},
+		"day over table":     {PerDay: MaxInboxes + 1, PerInboxPerDay: 1},
+		"inbox takes all":    {PerDay: 1, PerInboxPerDay: 1},
+		"inbox eats reserve": {PerDay: 5, PerInboxPerDay: 3, Reserve: 2},
 	}
 	for name, l := range bad {
 		if _, err := New(&fakeClock{now: noon}, l); !errors.Is(err, ErrInvalidLimits) {
@@ -106,11 +109,13 @@ func TestGlobalSpentRefusesWithoutSpendingInbox(t *testing.T) {
 }
 
 func TestReserveLeavesRoomForAQuietInbox(t *testing.T) {
-	b := plain(t, Limits{PerDay: 10, PerInboxPerDay: 10, Reserve: 3})
+	b := plain(t, Limits{PerDay: 10, PerInboxPerDay: 6, Reserve: 3})
 	allowed := 0
-	for i := 0; i < 20; i++ {
-		if mustTake(t, b, "flood").Allowed {
-			allowed++
+	for _, id := range []string{"flood-1", "flood-2"} {
+		for i := 0; i < 20; i++ {
+			if mustTake(t, b, id).Allowed {
+				allowed++
+			}
 		}
 	}
 	if allowed != 7 {
@@ -124,7 +129,7 @@ func TestReserveLeavesRoomForAQuietInbox(t *testing.T) {
 
 func TestDayRollsAtUTCMidnight(t *testing.T) {
 	c := &fakeClock{now: time.Date(2026, time.March, 10, 23, 59, 59, 0, time.UTC)}
-	b := withClock(t, c, Limits{PerDay: 1, PerInboxPerDay: 1})
+	b := withClock(t, c, Limits{PerDay: 2, PerInboxPerDay: 1})
 	mustTake(t, b, "a")
 	if mustTake(t, b, "a").Allowed {
 		t.Fatal("same day must be spent")
@@ -138,7 +143,7 @@ func TestDayRollsAtUTCMidnight(t *testing.T) {
 func TestDayUsesUTCNotClockZone(t *testing.T) {
 	zone := time.FixedZone("plus5", 5*3600)
 	c := &fakeClock{now: time.Date(2026, time.March, 11, 3, 0, 0, 0, zone)} // 22:00 UTC on the 10th
-	b := withClock(t, c, Limits{PerDay: 1, PerInboxPerDay: 1})
+	b := withClock(t, c, Limits{PerDay: 2, PerInboxPerDay: 1})
 	mustTake(t, b, "a")
 	c.set(time.Date(2026, time.March, 11, 4, 0, 0, 0, zone)) // 23:00 UTC still the 10th
 	if mustTake(t, b, "a").Allowed {
@@ -148,7 +153,7 @@ func TestDayUsesUTCNotClockZone(t *testing.T) {
 
 func TestClockGoingBackwardsNeverRefunds(t *testing.T) {
 	c := &fakeClock{now: time.Date(2026, time.March, 11, 1, 0, 0, 0, time.UTC)}
-	b := withClock(t, c, Limits{PerDay: 1, PerInboxPerDay: 1})
+	b := withClock(t, c, Limits{PerDay: 2, PerInboxPerDay: 1})
 	mustTake(t, b, "a")
 	c.set(time.Date(2026, time.March, 10, 1, 0, 0, 0, time.UTC))
 	if mustTake(t, b, "a").Allowed {
@@ -173,7 +178,7 @@ func TestInboxIDsAreBounded(t *testing.T) {
 }
 
 func TestInboxTableIsBounded(t *testing.T) {
-	b := plain(t, Limits{PerDay: MaxInboxes + 10, PerInboxPerDay: 1})
+	b := plain(t, Limits{PerDay: MaxInboxes, PerInboxPerDay: 1})
 	for i := 0; i < MaxInboxes; i++ {
 		mustTake(t, b, "i"+strconv.Itoa(i))
 	}
@@ -216,11 +221,19 @@ func TestRestoreRejectsInconsistentSnapshots(t *testing.T) {
 		"sum over global":     {Day: day, Global: 1, Inboxes: map[string]int{"a": 2}},
 		"empty inbox id":      {Day: day, Global: 1, Inboxes: map[string]int{"": 1}},
 		"day not at midnight": {Day: noon},
+		"day far ahead":       {Day: time.Date(2026, time.March, 12, 0, 0, 0, 0, time.UTC)},
 	}
 	for name, s := range bad {
 		if err := b.Restore(s); !errors.Is(err, ErrInvalidSnapshot) {
 			t.Errorf("%s: want ErrInvalidSnapshot, got %v", name, err)
 		}
+	}
+}
+
+func TestRestoreAcceptsTomorrowButNoLater(t *testing.T) {
+	b := plain(t, Limits{PerDay: 5, PerInboxPerDay: 2})
+	if err := b.Restore(Snapshot{Day: time.Date(2026, time.March, 11, 0, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatalf("one day ahead must be accepted: %v", err)
 	}
 }
 

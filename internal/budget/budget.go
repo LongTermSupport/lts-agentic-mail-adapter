@@ -1,7 +1,21 @@
 // Package budget is the adapter's per-day budget for inbound mail jobs: a total for
 // the day and a share per inbox, so one inbox's flood cannot starve the others.
-// Days are UTC days read from an injected clock. State is in memory; Snapshot and
-// Restore let a caller persist it.
+// Days are UTC days read from an injected clock.
+//
+// State is in memory only. A restart without Restore gives a fresh budget, so the day's spend
+// is forgotten; a caller that must not lose it persists Snapshot and calls Restore at start.
+// The window is a UTC day, so a sender can spend one full PerDay just before midnight and
+// another just after: across midnight the budget allows up to twice PerDay.
+//
+// The InboxID passed to Take must be the adapter's own fixed, normalised mailbox id, never
+// derived from sender-writable text (a From address, a header, the body): otherwise the sender
+// mints ids, fills the table and takes a share of the day for each one.
+//
+// Reserve covers only Reserve quiet inboxes, one slot each: an inbox that has taken nothing
+// today may use the reserved slots, and an inbox that has taken one is not quiet any more.
+// Limits are validated so that PerDay fits the inbox table (PerDay <= MaxInboxes, so the table
+// can never block the reserve) and one inbox can never spend into the reserve
+// (PerInboxPerDay + Reserve < PerDay).
 package budget
 
 import (
@@ -99,10 +113,15 @@ func validate(l Limits) error {
 		return fmt.Errorf("%w: PerDay %d must be positive", ErrInvalidLimits, l.PerDay)
 	case l.PerInboxPerDay <= 0:
 		return fmt.Errorf("%w: PerInboxPerDay %d must be positive", ErrInvalidLimits, l.PerInboxPerDay)
+	case l.PerDay > MaxInboxes:
+		return fmt.Errorf("%w: PerDay %d exceeds MaxInboxes %d", ErrInvalidLimits, l.PerDay, MaxInboxes)
 	case l.PerInboxPerDay > l.PerDay:
 		return fmt.Errorf("%w: PerInboxPerDay %d exceeds PerDay %d", ErrInvalidLimits, l.PerInboxPerDay, l.PerDay)
 	case l.Reserve < 0 || l.Reserve >= l.PerDay:
 		return fmt.Errorf("%w: Reserve %d must be in [0, PerDay)", ErrInvalidLimits, l.Reserve)
+	case l.PerInboxPerDay+l.Reserve >= l.PerDay:
+		return fmt.Errorf("%w: PerInboxPerDay %d plus Reserve %d must be below PerDay %d",
+			ErrInvalidLimits, l.PerInboxPerDay, l.Reserve, l.PerDay)
 	}
 	return nil
 }
@@ -201,6 +220,9 @@ func (b *Budget) Restore(s Snapshot) error {
 func (b *Budget) checkSnapshot(s Snapshot) error {
 	if !s.Day.IsZero() && !s.Day.Equal(utcDay(s.Day)) {
 		return fmt.Errorf("%w: day %s is not a UTC midnight", ErrInvalidSnapshot, s.Day)
+	}
+	if tomorrow := utcDay(b.clock.Now()).AddDate(0, 0, 1); s.Day.After(tomorrow) {
+		return fmt.Errorf("%w: day %s is more than one day ahead of now", ErrInvalidSnapshot, s.Day)
 	}
 	if s.Global < 0 || s.Global > b.limits.PerDay {
 		return fmt.Errorf("%w: global %d outside 0..%d", ErrInvalidSnapshot, s.Global, b.limits.PerDay)
