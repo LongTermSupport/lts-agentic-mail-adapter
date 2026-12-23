@@ -145,13 +145,13 @@ func (r *run) cleanLine(s string) string {
 	return strings.Join(strings.Fields(strings.Map(r.mapRune, s)), " ")
 }
 
-// cut shortens s to at most max bytes on a rune boundary, trims with trim, and records the
+// cut shortens s to at most limit bytes on a rune boundary, trims with trim, and records the
 // truncation under name.
-func (r *run) cut(name, s string, max int, trim func(string) string) string {
-	if len(s) <= max {
+func (r *run) cut(name, s string, limit int, trim func(string) string) string {
+	if len(s) <= limit {
 		return s
 	}
-	n := max
+	n := limit
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}

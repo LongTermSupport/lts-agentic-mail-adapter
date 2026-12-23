@@ -223,7 +223,7 @@ func (b *Budget) checkSnapshot(s Snapshot) error {
 
 func (b *Budget) checkInboxCount(id string, n int) error {
 	if err := validInbox(id); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidSnapshot, err)
+		return fmt.Errorf("%w: %w", ErrInvalidSnapshot, err)
 	}
 	if n < 0 || n > b.limits.PerInboxPerDay {
 		return fmt.Errorf("%w: inbox count %d outside 0..%d", ErrInvalidSnapshot, n, b.limits.PerInboxPerDay)

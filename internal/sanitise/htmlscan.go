@@ -70,23 +70,31 @@ func parseAttrs(src, low string, i int, attrs map[string]string) (int, bool) {
 		if src[i] == '>' {
 			return i + 1, true
 		}
-		ns := i
-		for i < n && !isBlank(src[i]) && src[i] != '=' && src[i] != '>' && src[i] != '/' {
-			i++
-		}
-		name := low[ns:i]
-		for i < n && isBlank(src[i]) {
-			i++
-		}
-		val := ""
-		if i < n && src[i] == '=' {
-			val, i = attrValue(src, i+1)
-		}
+		var name, val string
+		name, val, i = oneAttr(src, low, i)
 		if _, seen := attrs[name]; name != "" && !seen {
 			attrs[name] = val
 		}
 	}
 	return n, false
+}
+
+// oneAttr reads the attribute that begins at i: its lower-cased name, its value ("" when it has
+// none), and the index after it.
+func oneAttr(src, low string, i int) (name, val string, next int) {
+	n := len(src)
+	start := i
+	for i < n && !isBlank(src[i]) && src[i] != '=' && src[i] != '>' && src[i] != '/' {
+		i++
+	}
+	name = low[start:i]
+	for i < n && isBlank(src[i]) {
+		i++
+	}
+	if i < n && src[i] == '=' {
+		val, i = attrValue(src, i+1)
+	}
+	return name, val, i
 }
 
 func attrValue(src string, i int) (string, int) {

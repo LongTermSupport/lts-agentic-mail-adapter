@@ -117,31 +117,35 @@ func hasFlag(fl []Flag, f Flag) bool {
 
 func TestSanitiseTable(t *testing.T) {
 	for _, c := range sanCases() {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := Sanitise(c.msg)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if c.name != "subject header injection" && got.Body != c.wantBody {
-				t.Errorf("body = %q, want %q", got.Body, c.wantBody)
-			}
-			for _, f := range c.wantFlags {
-				if !hasFlag(got.Flags, f) {
-					t.Errorf("flag %q missing from %v", f, got.Flags)
-				}
-			}
-			for _, s := range c.notIn {
-				if strings.Contains(got.Body, s) {
-					t.Errorf("body %q still contains %q", got.Body, s)
-				}
-			}
-			if !reflect.DeepEqual(got.TruncatedFields, c.wantTrunc) {
-				t.Errorf("truncated fields = %v, want %v", got.TruncatedFields, c.wantTrunc)
-			}
-			if got.Truncated != (len(c.wantTrunc) > 0) {
-				t.Errorf("Truncated = %v with fields %v", got.Truncated, got.TruncatedFields)
-			}
-		})
+		t.Run(c.name, func(t *testing.T) { checkCase(t, c) })
+	}
+}
+
+// checkCase sanitises one table case and checks its body, flags, absences and truncation.
+func checkCase(t *testing.T, c sanCase) {
+	t.Helper()
+	got, err := Sanitise(c.msg)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if c.name != "subject header injection" && got.Body != c.wantBody {
+		t.Errorf("body = %q, want %q", got.Body, c.wantBody)
+	}
+	for _, f := range c.wantFlags {
+		if !hasFlag(got.Flags, f) {
+			t.Errorf("flag %q missing from %v", f, got.Flags)
+		}
+	}
+	for _, s := range c.notIn {
+		if strings.Contains(got.Body, s) {
+			t.Errorf("body %q still contains %q", got.Body, s)
+		}
+	}
+	if !reflect.DeepEqual(got.TruncatedFields, c.wantTrunc) {
+		t.Errorf("truncated fields = %v, want %v", got.TruncatedFields, c.wantTrunc)
+	}
+	if got.Truncated != (len(c.wantTrunc) > 0) {
+		t.Errorf("Truncated = %v with fields %v", got.Truncated, got.TruncatedFields)
 	}
 }
 
