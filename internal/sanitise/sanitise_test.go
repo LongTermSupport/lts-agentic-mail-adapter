@@ -186,7 +186,8 @@ func TestRefusals(t *testing.T) {
 		{"deep html", markup(strings.Repeat("<div>", MaxHTMLDepth+1)), ErrHTMLTooDeep},
 		{
 			"negative attachment size",
-			Message{From: sender, Attachments: []Attachment{{Name: "a", Size: -1}}}, ErrBadAttachment,
+			Message{From: sender, Attachments: []Attachment{{Name: "a", Size: -1}}},
+			ErrBadAttachment,
 		},
 	}
 	for _, tt := range tests {
