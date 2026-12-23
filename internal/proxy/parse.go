@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"unicode"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
 
 // The contract fixes the shape of the check (a size bound before parsing,
@@ -15,8 +17,11 @@ import (
 // numbers. These are the conservative choices made here: a short single-line
 // summary, a closed kind, an optional closed suggested action, and a few
 // short key/value facts. Every string is valid UTF-8 with no control,
-// format (bidi, zero width, tag), line or paragraph separator, or
-// replacement character; text is never normalised or trimmed.
+// format (bidi, zero width, tag), line or paragraph separator, space
+// separator other than U+0020, private-use or unassigned character, variation
+// selector, invisible filler or replacement character (the one predicate in
+// internal/textcheck, shared with the sanitiser), and is not blank; text is
+// never normalised or trimmed.
 const (
 	// MaxRawBytes is the largest answer examined; bigger is refused unparsed.
 	MaxRawBytes = 8 * 1024
@@ -82,7 +87,9 @@ func refuse(format string, args ...any) error {
 }
 
 // Parse checks raw against the closed schema. It never panics and its errors
-// never quote the input.
+// never quote the input. An absent suggested_action means no action: the
+// result's SuggestedAction is empty, and a caller must read that as "none",
+// never as a default.
 func Parse(raw []byte) (Result, error) {
 	if len(raw) > MaxRawBytes {
 		return Result{}, ErrTooLarge
@@ -262,11 +269,11 @@ func checkText(what, s string, minRunes, maxRunes int) error {
 	if n < minRunes || n > maxRunes {
 		return refuse("%s length is out of bounds", what)
 	}
-	for _, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
-			unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r) {
-			return refuse("%s holds a forbidden character", what)
-		}
+	if textcheck.HasHidden(s) {
+		return refuse("%s holds a forbidden character", what)
+	}
+	if strings.TrimSpace(s) == "" {
+		return refuse("%s is blank", what)
 	}
 	return nil
 }
