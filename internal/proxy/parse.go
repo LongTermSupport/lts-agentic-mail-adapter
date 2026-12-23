@@ -272,8 +272,11 @@ func checkText(what, s string, minRunes, maxRunes int) error {
 	if textcheck.HasHidden(s) {
 		return refuse("%s holds a forbidden character", what)
 	}
-	if strings.TrimSpace(s) == "" {
+	if strings.TrimSpace(s) == "" || !textcheck.HasBase(s) {
 		return refuse("%s is blank", what)
+	}
+	if textcheck.MarkRunTooLong(s) {
+		return refuse("%s holds more than %d combining marks in a row", what, textcheck.MaxMarkRun)
 	}
 	return nil
 }
