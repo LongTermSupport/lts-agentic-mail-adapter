@@ -5,6 +5,35 @@ package textcheck
 
 import "unicode"
 
+// MaxMarkRun is the most combining marks (category Mn) kept or allowed in a row.
+const MaxMarkRun = 3
+
+// MarkRunTooLong says s holds more than MaxMarkRun combining marks in a row.
+func MarkRunTooLong(s string) bool {
+	n := 0
+	for _, r := range s {
+		if !unicode.Is(unicode.Mn, r) {
+			n = 0
+			continue
+		}
+		if n++; n > MaxMarkRun {
+			return true
+		}
+	}
+	return false
+}
+
+// HasBase says s holds at least one rune that is not a combining mark and not hidden, so
+// there is something for the marks to sit on.
+func HasBase(s string) bool {
+	for _, r := range s {
+		if !unicode.Is(unicode.M, r) && !unicode.IsSpace(r) && !Hidden(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // graphic lists the categories of characters that show something: letters, marks, numbers,
 // punctuation, symbols and separators. A rune in none of them is a control, format,
 // private-use, surrogate, unassigned or noncharacter (category Cc, Cf, Co, Cs or Cn); the

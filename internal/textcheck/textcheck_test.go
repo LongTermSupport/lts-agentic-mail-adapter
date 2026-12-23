@@ -1,6 +1,9 @@
 package textcheck
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHidden(t *testing.T) {
 	hidden := map[string]rune{
@@ -41,6 +44,39 @@ func TestHidden(t *testing.T) {
 	for name, r := range shown {
 		if Hidden(r) {
 			t.Errorf("%s (U+%04X) must not be hidden", name, r)
+		}
+	}
+}
+
+func TestMarkRunTooLong(t *testing.T) {
+	mark := "\u0301"
+	tests := map[string]bool{
+		"":                                       false,
+		"abc":                                    false,
+		"a" + strings.Repeat(mark, MaxMarkRun):   false,
+		"a" + strings.Repeat(mark, MaxMarkRun+1): true,
+		"a" + strings.Repeat(mark, MaxMarkRun) + "b" + strings.Repeat(mark, MaxMarkRun): false,
+	}
+	for s, want := range tests {
+		if got := MarkRunTooLong(s); got != want {
+			t.Errorf("MarkRunTooLong(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestHasBase(t *testing.T) {
+	tests := map[string]bool{
+		"":             false,
+		"\u0301\u0301": false,
+		" \u0301":      false,
+		"a":            true,
+		"\u0301a":      true,
+		"7":            true,
+		"\u3164":       false,
+	}
+	for s, want := range tests {
+		if got := HasBase(s); got != want {
+			t.Errorf("HasBase(%q) = %v, want %v", s, got, want)
 		}
 	}
 }
