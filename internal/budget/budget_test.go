@@ -182,11 +182,26 @@ func TestInboxTableIsBounded(t *testing.T) {
 	for i := 0; i < MaxInboxes; i++ {
 		mustTake(t, b, "i"+strconv.Itoa(i))
 	}
-	if _, err := b.Take("one-too-many"); !errors.Is(err, ErrTooManyInboxes) {
-		t.Fatalf("want ErrTooManyInboxes, got %v", err)
+	d, err := b.Take("one-too-many")
+	if err != nil || d.Allowed || d.Reason != ReasonGlobalSpent {
+		t.Fatalf("a spent day must say global-spent before it says too many inboxes: %+v, %v", d, err)
 	}
 	if _, err := b.Take("i0"); err != nil {
 		t.Fatalf("a known inbox must still work: %v", err)
+	}
+}
+
+func TestFullTableWithRoomLeftIsAnError(t *testing.T) {
+	b := plain(t, Limits{PerDay: MaxInboxes, PerInboxPerDay: 1})
+	idle := map[string]int{}
+	for i := 0; i < MaxInboxes; i++ {
+		idle["i"+strconv.Itoa(i)] = 0
+	}
+	if err := b.Restore(Snapshot{Day: utcDay(b.clock.Now()), Inboxes: idle}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Take("one-too-many"); !errors.Is(err, ErrTooManyInboxes) {
+		t.Fatalf("want ErrTooManyInboxes, got %v", err)
 	}
 }
 

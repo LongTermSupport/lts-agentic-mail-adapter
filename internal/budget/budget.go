@@ -159,11 +159,11 @@ func (b *Budget) Take(inbox string) (Decision, error) {
 	defer b.mu.Unlock()
 	b.rollLocked()
 	used, known := b.inboxes[inbox]
-	if !known && len(b.inboxes) >= MaxInboxes {
-		return Decision{}, fmt.Errorf("%w: limit %d", ErrTooManyInboxes, MaxInboxes)
-	}
 	if reason := b.refusalLocked(used); reason != ReasonAllowed {
 		return b.decisionLocked(false, reason, used), nil
+	}
+	if !known && len(b.inboxes) >= MaxInboxes {
+		return Decision{}, fmt.Errorf("%w: limit %d", ErrTooManyInboxes, MaxInboxes)
 	}
 	b.global++
 	b.inboxes[inbox] = used + 1
