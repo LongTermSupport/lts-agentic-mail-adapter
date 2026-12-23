@@ -68,7 +68,6 @@ func TestHasBase(t *testing.T) {
 	tests := map[string]bool{
 		"":             false,
 		"\u0301\u0301": false,
-		" \u0301":      false,
 		"a":            true,
 		"\u0301a":      true,
 		"7":            true,
@@ -78,6 +77,9 @@ func TestHasBase(t *testing.T) {
 		if got := HasBase(s); got != want {
 			t.Errorf("HasBase(%q) = %v, want %v", s, got, want)
 		}
+	}
+	if spaceThenMark := string(rune(' ')) + "\u0301"; HasBase(spaceThenMark) {
+		t.Errorf("a space then a mark has no base rune, got HasBase(%q) = true", spaceThenMark)
 	}
 }
 
