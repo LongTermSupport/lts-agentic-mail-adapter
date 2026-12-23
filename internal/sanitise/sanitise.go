@@ -122,7 +122,7 @@ func (r *run) body(m Message) (string, error) {
 			return "", err
 		}
 	}
-	return r.cut("body", clean, MaxBodyBytes, tidy), nil
+	return r.cut("body", r.defangText(clean), MaxBodyBytes, tidy), nil
 }
 
 func (r *run) fromHTML(src string) (string, error) {

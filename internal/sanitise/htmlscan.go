@@ -146,45 +146,16 @@ func isBlock(name string) bool {
 	return false
 }
 
-// hiddenDecl says whether one CSS declaration hides the element's text.
-func hiddenDecl(prop, val string) bool {
-	val = strings.TrimSuffix(val, "!important")
-	switch prop {
-	case "display":
-		return val == "none"
-	case "visibility":
-		return val == "hidden" || val == "collapse"
-	case "color":
-		return val == "white" || val == "#fff" || val == "#ffffff" || val == "transparent"
-	case "font-size", "opacity":
-		return zeroValue(val)
-	case "text-indent", "left", "top":
-		return strings.HasPrefix(val, "-9")
-	}
-	return false
-}
-
-func zeroValue(v string) bool {
-	num := strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")
-	return num != "" && strings.Trim(num, "0.") == ""
-}
-
-// isHidden says whether the attributes hide the element from a reader.
+// isHidden says whether the element's own attributes hide it from a reader: the hidden
+// attribute, a white font colour, or a style that hides its text.
 func isHidden(attrs map[string]string) bool {
 	if _, ok := attrs["hidden"]; ok {
 		return true
 	}
-	if c := strings.ReplaceAll(asciiLower(attrs["color"]), " ", ""); c == "white" || c == "#fff" || c == "#ffffff" {
+	if hiddenColour(strings.TrimSpace(asciiLower(attrs["color"]))) {
 		return true
 	}
-	style := strings.NewReplacer(" ", "", "\t", "", "\n", "", "\r", "").Replace(asciiLower(html.UnescapeString(attrs["style"])))
-	for _, decl := range strings.Split(style, ";") {
-		prop, val, found := strings.Cut(decl, ":")
-		if found && hiddenDecl(prop, val) {
-			return true
-		}
-	}
-	return false
+	return declKind(squash(html.UnescapeString(attrs["style"]))) == hidesText
 }
 
 func tinyDim(v string) bool {

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
 
 // run holds what one Sanitise call has seen. It lives for that call only.
@@ -38,8 +40,8 @@ func (r *run) result() ([]Flag, []string) {
 	return flags, fields
 }
 
-// repair replaces each invalid UTF-8 byte with U+FFFD, and refuses once the whole message
-// has more than MaxInvalidUTF8 of them.
+// repair drops each invalid UTF-8 byte (U+FFFD is itself a hidden character, so it is never
+// the replacement), and refuses once the whole message has more than MaxInvalidUTF8 of them.
 func (r *run) repair(name, s string) (string, error) {
 	if utf8.ValidString(s) {
 		return s, nil
@@ -53,8 +55,9 @@ func (r *run) repair(name, s string) (string, error) {
 				return "", fmt.Errorf("%w (in %s)", ErrInvalidUTF8, name)
 			}
 			r.flag(FlagInvalidUTF8)
+		} else {
+			b.WriteRune(c)
 		}
-		b.WriteRune(c)
 		i += size
 	}
 	return b.String(), nil
@@ -73,35 +76,54 @@ func isTagChar(c rune) bool {
 	return c >= 0xE0000 && c <= 0xE007F
 }
 
-func isHiddenFiller(c rune) bool {
-	switch c {
-	case 0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0:
-		return true
+// hiddenFlag names the flag for a rune that must be dropped, and says whether it must be. Every
+// rune the shared predicate calls hidden is dropped here, under the most specific flag.
+func hiddenFlag(c rune) (Flag, bool) {
+	switch {
+	case unicode.IsControl(c):
+		return FlagControl, true
+	case isBidi(c):
+		return FlagBidi, true
+	case isZeroWidth(c):
+		return FlagZeroWidth, true
+	case isTagChar(c):
+		return FlagTagChars, true
+	case textcheck.Hidden(c):
+		return FlagInvisible, true
 	}
-	return (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF)
+	return "", false
 }
 
 // mapRune keeps, rewrites or drops one rune, flagging what it drops.
 func (r *run) mapRune(c rune) rune {
-	switch {
-	case c == '\n' || c == '\t':
-		return c
-	case unicode.IsControl(c):
-		r.flag(FlagControl)
-	case isBidi(c):
-		r.flag(FlagBidi)
-	case isZeroWidth(c):
-		r.flag(FlagZeroWidth)
-	case isTagChar(c):
-		r.flag(FlagTagChars)
-	case isHiddenFiller(c) || unicode.In(c, unicode.Cf, unicode.Co):
-		r.flag(FlagInvisible)
-	case unicode.Is(unicode.Zs, c):
-		return ' '
-	default:
+	if c == '\n' || c == '\t' {
 		return c
 	}
-	return -1
+	if unicode.Is(unicode.Zs, c) {
+		return ' '
+	}
+	if f, drop := hiddenFlag(c); drop {
+		r.flag(f)
+		return -1
+	}
+	return c
+}
+
+// boundMarks keeps at most MaxMarkRun combining marks in a row, so a stack of them cannot hide
+// or smear the text under it.
+func (r *run) boundMarks(s string) string {
+	var b strings.Builder
+	n := 0
+	for _, c := range s {
+		if !unicode.Is(unicode.Mn, c) {
+			n = 0
+		} else if n++; n > MaxMarkRun {
+			r.flag(FlagCombiningMarks)
+			continue
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
 
 func lineBreaks() *strings.Replacer {
@@ -115,7 +137,7 @@ func lineBreaks() *strings.Replacer {
 // whitespace: trailing blanks go, runs of blank lines become one, the ends are trimmed.
 func (r *run) cleanText(s string) string {
 	s = lineBreaks().Replace(s)
-	return tidy(strings.Map(r.mapRune, s))
+	return tidy(r.boundMarks(strings.Map(r.mapRune, s)))
 }
 
 func tidy(s string) string {
@@ -142,7 +164,7 @@ func (r *run) cleanLine(s string) string {
 	s = strings.NewReplacer(
 		"\r", " ", "\n", " ", "\u2028", " ", "\u2029", " ", "\u0085", " ", "\t", " ", "\v", " ", "\f", " ",
 	).Replace(s)
-	return strings.Join(strings.Fields(strings.Map(r.mapRune, s)), " ")
+	return strings.Join(strings.Fields(r.boundMarks(strings.Map(r.mapRune, s))), " ")
 }
 
 // cut shortens s to at most limit bytes on a rune boundary, trims with trim, and records the

@@ -13,7 +13,27 @@
 //   - When both a text/plain and a text/html part exist, only the text/plain part is used and
 //     the HTML is never parsed. HTML is converted only when it is the sole part (flag html-only).
 //   - Reply-To, Cc and Received style headers are dropped; only the allow-list survives.
-//   - Link targets are shown as inert text with the scheme defanged, never as a live URL.
+//   - Link targets are shown as inert text, reduced to the scheme and host with the scheme
+//     defanged (hxxps://host), never as a live URL: the path, query and fragment are free
+//     text the sender writes, so none is kept. Bare http and https URLs in plain text, and
+//     the markdown image and link syntax, are defanged the same way.
+//   - The Body of the record is plain text for a model to read as data. It must never be
+//     rendered (as HTML, markdown or a clickable link) by any consumer: defanging makes it
+//     inert, it does not make it safe to display as markup.
+//   - A style block with any rule that hides text (display, visibility, colour white or near
+//     white, a zero or one pixel font, a zero line or box height, clipping, a far negative
+//     offset, or a CSS escape this package cannot read) is flagged hidden-text, and an
+//     element a hiding rule names by class, id or tag is dropped. Where the package is
+//     unsure, it flags rather than passes.
+//   - The allow-listed headers (Message-Id, In-Reply-To, References, Auto-Submitted,
+//     Precedence, List-Id, Return-Path, X-Spam-*) are written by the sender or by any hop on
+//     the way. They are bounded and cleaned like any field, but they are not trust signals: an
+//     X-Spam-Score or Auto-Submitted value proves nothing.
+//   - Characters that hide are those internal/textcheck names, plus controls, bidi, zero-width
+//     and tag characters under their own flags. All of them are dropped under the flag
+//     invisible-characters (a single flag, not split by kind), as are unassigned and
+//     noncharacter code points. Runs of combining marks are cut to MaxMarkRun (flag
+//     combining-marks). Invalid UTF-8 bytes are dropped, not replaced.
 //   - Quoted-reply history is left in the body and is not treated specially.
 package sanitise
 
@@ -31,6 +51,8 @@ const (
 	MaxURLBytes     = 512
 	MaxInvalidUTF8  = 16
 	MaxHTMLDepth    = 256
+	// MaxMarkRun is the most combining marks (category Mn) kept in a row.
+	MaxMarkRun = 3
 )
 
 // The refusals: no record comes back with any of them.
@@ -63,6 +85,7 @@ const (
 	FlagOversize        Flag = "oversize"
 	FlagAttachment      Flag = "attachment-present"
 	FlagHeaderInjection Flag = "header-injection"
+	FlagCombiningMarks  Flag = "combining-marks"
 )
 
 // Attachment is a name and a size; the content never reaches this package.

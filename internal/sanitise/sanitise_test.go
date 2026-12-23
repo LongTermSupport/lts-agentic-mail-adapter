@@ -42,7 +42,7 @@ func sanCases() []sanCase {
 		{name: "nbsp becomes space", msg: plain("a\u00a0b"), wantBody: "a b"},
 		{
 			name: "html only hostile", msg: markup(hostileHTML),
-			wantBody: "Hi there\nclick (hxxps://evil.example.org/x?a=1)",
+			wantBody: "Hi there\nclick (hxxps://evil.example.org)",
 			wantFlags: []Flag{
 				FlagHTMLOnly, FlagHiddenText, FlagHTMLScript, FlagHTMLComment,
 				FlagTrackingPixel, FlagLinks,
@@ -71,7 +71,7 @@ func sanCases() []sanCase {
 			wantFlags: []Flag{FlagControl},
 		},
 		{
-			name: "one bad byte repaired", msg: plain("caf\xe9 ok"), wantBody: "caf\uFFFD ok",
+			name: "one bad byte repaired", msg: plain("caf\xe9 ok"), wantBody: "caf ok",
 			wantFlags: []Flag{FlagInvalidUTF8},
 		},
 		{

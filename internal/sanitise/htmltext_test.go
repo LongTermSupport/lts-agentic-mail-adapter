@@ -16,7 +16,7 @@ func TestHTMLConversion(t *testing.T) {
 		{"stray less-than", "a < b <3", "a < b <3"},
 		{"table cells", "<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>", "a b\nc"},
 		{"br and hr", "a<br>b<hr>c<br/>d", "a\nb\nc\nd"},
-		{"unquoted and single quoted attrs", "<a href=x/y class='k'>l</a>", "l (x/y)"},
+		{"unquoted and single quoted attrs", "<a href=x/y class='k'>l</a>", "l"},
 		{"duplicate attr first wins", `<div hidden hidden=no>x</div>y`, "y"},
 		{"font colour white", `<font color="#FFF">x</font>y`, "y"},
 		{"font size zero", `<span style="font-size:0px">x</span>y`, "y"},
@@ -28,9 +28,9 @@ func TestHTMLConversion(t *testing.T) {
 		{"hidden link yields no target", `<span hidden><a href="http://e.example.org/">x</a></span>y`, "y"},
 		{"link without target", `<a>x</a>`, "x"},
 		{"link with empty target", `<a href="  ">x</a>`, "x"},
-		{"http link defanged", `<a href="HTTP://e.example.org/a&amp;b">x</a>`, "x (hxxp://e.example.org/a&b)"},
+		{"http link defanged", `<a href="HTTP://e.example.org/a&amp;b">x</a>`, "x (hxxp://e.example.org)"},
 		{"mailto link defanged", `<a href="mailto:a@example.org">x</a>`, "x (mailto[:]a@example.org)"},
-		{"unclosed anchor still reported", `<a href="http://e.example.org/">x`, "x (hxxp://e.example.org/)"},
+		{"unclosed anchor still reported", `<a href="http://e.example.org/">x`, "x (hxxp://e.example.org)"},
 		{"stray close tag", "a</b>b</div>", "ab"},
 		{"close tag closes inner", "<p><b>a</p>b", "a\nb"},
 		{"unterminated comment", "a<!-- b", "a"},
@@ -59,7 +59,7 @@ func TestHTMLConversion(t *testing.T) {
 }
 
 func TestLongLinkBounded(t *testing.T) {
-	got, err := Sanitise(markup(`<a href="http://e.example.org/` + strings.Repeat("é", MaxURLBytes) + `">x</a>`))
+	got, err := Sanitise(markup(`<a href="http://` + strings.Repeat("h", MaxURLBytes+50) + `.example.org/">x</a>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestBadBytesInHTMLAreCounted(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 	got, err := Sanitise(markup("<p>a\xffb</p>"))
-	if err != nil || got.Body != "a\uFFFDb" {
+	if err != nil || got.Body != "ab" {
 		t.Errorf("body %q err %v", got.Body, err)
 	}
 }

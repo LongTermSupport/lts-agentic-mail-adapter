@@ -25,12 +25,13 @@ type converter struct {
 	stack  []element
 	hidden int
 	space  bool
+	hides  *hideSet
 }
 
 // htmlToText converts src to plain text. Tags, scripts, styles, comments, hidden elements and
 // images are dropped; a link keeps its visible text plus its target as inert text.
 func (r *run) htmlToText(src string) (string, error) {
-	c := &converter{r: r, src: src, low: asciiLower(src)}
+	c := &converter{r: r, src: src, low: asciiLower(src), hides: newHideSet()}
 	for c.pos < len(c.src) {
 		lt := strings.IndexByte(c.src[c.pos:], '<')
 		if lt < 0 {
@@ -121,6 +122,11 @@ func (c *converter) skipElement(name string) {
 		c.r.flag(FlagHTMLScript)
 	}
 	end := strings.Index(c.low[c.pos:], "</"+name)
+	content := c.low[c.pos:]
+	if end >= 0 {
+		content = c.low[c.pos : c.pos+end]
+	}
+	c.scanStyles(name, content)
 	if end < 0 {
 		c.r.flag(FlagMalformedHTML)
 		c.pos = len(c.src)
@@ -128,6 +134,24 @@ func (c *converter) skipElement(name string) {
 	}
 	c.pos += end
 	c.skipPast('>', 0)
+}
+
+// scanStyles reads the style blocks of a skipped element (a style element, or a head that holds
+// some): a block with a hiding rule is flagged, and what it hides is dropped wherever it is
+// named later in the document.
+func (c *converter) scanStyles(name, content string) {
+	blocks := []string{}
+	switch name {
+	case "style":
+		blocks = append(blocks, content)
+	case "head":
+		blocks = styleBlocks(content)
+	}
+	for _, css := range blocks {
+		if c.hides.scan(css) {
+			c.r.flag(FlagHiddenText)
+		}
+	}
 }
 
 func (c *converter) void(info tagInfo) {
@@ -142,10 +166,11 @@ func (c *converter) void(info tagInfo) {
 }
 
 func (c *converter) push(info tagInfo) error {
+	c.closeImplied(info.name)
 	if len(c.stack) >= MaxHTMLDepth {
 		return ErrHTMLTooDeep
 	}
-	hidden := isHidden(info.attrs)
+	hidden := isHidden(info.attrs) || c.hides.matches(info.name, info.attrs)
 	if hidden {
 		c.r.flag(FlagHiddenText)
 	} else {
@@ -156,6 +181,45 @@ func (c *converter) push(info tagInfo) error {
 		c.hidden++
 	}
 	return nil
+}
+
+// closeImplied ends the open element a new p, li, td, th, tr, dd, dt or option implies the end
+// of, as HTML does, so a long run of unclosed paragraphs is not read as deep nesting. The
+// search stops at a list, table or other container, which holds a nested one of its own.
+func (c *converter) closeImplied(name string) {
+	for i := len(c.stack) - 1; i >= 0; i-- {
+		open := c.stack[i].name
+		if impliesEnd(name, open) {
+			for len(c.stack) > i {
+				c.pop()
+			}
+			return
+		}
+		if isContainer(open) {
+			return
+		}
+	}
+}
+
+// impliesEnd says a new element of name ends an open element of the name open.
+func impliesEnd(name, open string) bool {
+	switch name {
+	case "p", "li", "tr", "option":
+		return open == name
+	case "td", "th":
+		return open == "td" || open == "th"
+	case "dd", "dt":
+		return open == "dd" || open == "dt"
+	}
+	return false
+}
+
+func isContainer(name string) bool {
+	switch name {
+	case "ul", "ol", "dl", "table", "select", "div", "blockquote", "section", "article":
+		return true
+	}
+	return false
 }
 
 func (c *converter) blockBreak(name string) {
@@ -196,37 +260,13 @@ func (c *converter) pop() {
 
 // link appends the target as inert text: the scheme is defanged and nothing is a live URL.
 func (c *converter) link(href string) {
-	u := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Co) {
-			return -1
-		}
-		return r
-	}, html.UnescapeString(href))
-	if u == "" {
+	target, ok := c.r.linkTarget(href)
+	if !ok {
 		return
 	}
 	c.r.flag(FlagLinks)
-	if len(u) > MaxURLBytes {
-		n := MaxURLBytes
-		for n > 0 && !utf8.RuneStart(u[n]) {
-			n--
-		}
-		u = u[:n]
-		c.r.flag(FlagOversize)
-	}
-	c.out = append(c.out, " ("+defang(u)+")"...)
+	c.out = append(c.out, " ("+target+")"...)
 	c.space = false
-}
-
-func defang(u string) string {
-	low := asciiLower(u)
-	switch {
-	case strings.HasPrefix(low, "https://"):
-		return "hxxps://" + u[len("https://"):]
-	case strings.HasPrefix(low, "http://"):
-		return "hxxp://" + u[len("http://"):]
-	}
-	return strings.Replace(u, ":", "[:]", 1)
 }
 
 func (c *converter) newline() {
