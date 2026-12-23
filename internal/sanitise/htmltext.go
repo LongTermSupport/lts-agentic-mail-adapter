@@ -32,6 +32,7 @@ type converter struct {
 // images are dropped; a link keeps its visible text plus its target as inert text.
 func (r *run) htmlToText(src string) (string, error) {
 	c := &converter{r: r, src: src, low: asciiLower(src), hides: newHideSet()}
+	c.scanStyles()
 	for c.pos < len(c.src) {
 		lt := strings.IndexByte(c.src[c.pos:], '<')
 		if lt < 0 {
@@ -122,11 +123,6 @@ func (c *converter) skipElement(name string) {
 		c.r.flag(FlagHTMLScript)
 	}
 	end := strings.Index(c.low[c.pos:], "</"+name)
-	content := c.low[c.pos:]
-	if end >= 0 {
-		content = c.low[c.pos : c.pos+end]
-	}
-	c.scanStyles(name, content)
 	if end < 0 {
 		c.r.flag(FlagMalformedHTML)
 		c.pos = len(c.src)
@@ -136,18 +132,11 @@ func (c *converter) skipElement(name string) {
 	c.skipPast('>', 0)
 }
 
-// scanStyles reads the style blocks of a skipped element (a style element, or a head that holds
-// some): a block with a hiding rule is flagged, and what it hides is dropped wherever it is
-// named later in the document.
-func (c *converter) scanStyles(name, content string) {
-	blocks := []string{}
-	switch name {
-	case "style":
-		blocks = append(blocks, content)
-	case "head":
-		blocks = styleBlocks(content)
-	}
-	for _, css := range blocks {
+// scanStyles reads every style block of the whole document before any of it is converted, so
+// a block anywhere (in the head, or after the elements it names) counts: a block with a hiding
+// rule is flagged, and what it hides is dropped wherever it is named.
+func (c *converter) scanStyles() {
+	for _, css := range styleBlocks(c.low) {
 		if c.hides.scan(css) {
 			c.r.flag(FlagHiddenText)
 		}

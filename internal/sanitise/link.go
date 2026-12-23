@@ -25,13 +25,35 @@ func (r *run) linkTarget(href string) (target string, ok bool) {
 		return "", false
 	}
 	scheme, rest := asciiLower(u[:colon]), u[colon+1:]
+	if len(scheme) > MaxSchemeBytes {
+		r.flag(FlagOversize)
+		return "", false
+	}
 	if auth, found := strings.CutPrefix(rest, "//"); found {
 		return r.hostTarget(scheme, auth)
 	}
 	if scheme == "mailto" {
-		return "mailto[:]" + rest[:charsetLen(rest, isAddrByte)], true
+		addr := rest[:charsetLen(rest, isAddrByte)]
+		if len(addr) > MaxAddrBytes {
+			r.flag(FlagOversize)
+			return "", false
+		}
+		return "mailto[:]" + addr, true
 	}
 	return scheme + "[:]", true
+}
+
+// overlongHost says a host is longer than a host name can be, or holds a label that is.
+func overlongHost(host string) bool {
+	if len(host) > MaxHostBytes {
+		return true
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) > MaxLabelBytes {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *run) hostTarget(scheme, authority string) (string, bool) {
@@ -45,9 +67,9 @@ func (r *run) hostTarget(scheme, authority string) (string, bool) {
 	if host == "" {
 		return "", false
 	}
-	if len(host) > MaxURLBytes {
-		host = host[:MaxURLBytes]
+	if overlongHost(host) {
 		r.flag(FlagOversize)
+		return "", false
 	}
 	return defang(scheme + "://" + host), true
 }
@@ -95,31 +117,58 @@ func defang(u string) string {
 	return strings.Replace(u, ":", "[:]", 1)
 }
 
-// defangText makes the bare http and https URLs of running text inert the same way, and breaks
-// the markdown image and link syntax so a renderer that did parse the text would find no link.
+// textSwap is one rewrite of defangText. A bounded swap only applies where the scheme does not
+// continue a word, so metadata: is left alone.
+type textSwap struct {
+	from, to string
+	bounded  bool
+	fold     bool
+}
+
+var textSwaps = []textSwap{
+	{from: "https://", to: "hxxps://", fold: true},
+	{from: "http://", to: "hxxp://", fold: true},
+	{from: "ftp:", to: "ftp[:]", fold: true, bounded: true},
+	{from: "data:", to: "data[:]", fold: true, bounded: true},
+	{from: "javascript:", to: "javascript[:]", fold: true, bounded: true},
+	{from: "![", to: "! ["},
+	{from: "](", to: "] ("},
+}
+
+// swapAt returns the rewrite that applies at s[i], if any; low is s lower-cased.
+func swapAt(s, low string, i int) (textSwap, bool) {
+	for _, w := range textSwaps {
+		src := s
+		if w.fold {
+			src = low
+		}
+		if !strings.HasPrefix(src[i:], w.from) {
+			continue
+		}
+		if w.bounded && i > 0 && isAlnum(s[i-1]) {
+			continue
+		}
+		return w, true
+	}
+	return textSwap{}, false
+}
+
+// defangText makes the bare http, https, ftp, data and javascript URLs of running text inert
+// the same way, and breaks the markdown image and link syntax so a renderer that did parse the
+// text would find no link.
 func (r *run) defangText(s string) string {
 	low := asciiLower(s)
 	var b strings.Builder
 	changed := false
 	for i := 0; i < len(s); {
-		switch {
-		case strings.HasPrefix(low[i:], "https://"):
-			b.WriteString("hxxps://")
-			i += len("https://")
-		case strings.HasPrefix(low[i:], "http://"):
-			b.WriteString("hxxp://")
-			i += len("http://")
-		case strings.HasPrefix(s[i:], "!["):
-			b.WriteString("! [")
-			i += 2
-		case strings.HasPrefix(s[i:], "]("):
-			b.WriteString("] (")
-			i += 2
-		default:
+		w, ok := swapAt(s, low, i)
+		if !ok {
 			b.WriteByte(s[i])
 			i++
 			continue
 		}
+		b.WriteString(w.to)
+		i += len(w.from)
 		changed = true
 	}
 	if changed {

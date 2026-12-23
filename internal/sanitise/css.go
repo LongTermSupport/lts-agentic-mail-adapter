@@ -177,8 +177,16 @@ func hiddenDecl(prop, val string) bool {
 		return hiddenColour(val)
 	case "font-size":
 		return tinyFont(val)
-	case "opacity", "line-height", "max-height":
+	case "opacity", "line-height", "max-height", "width", "height":
 		return zeroValue(val)
+	case "mso-hide":
+		return val == "all"
+	case "clip":
+		return strings.HasPrefix(val, "rect(") || strings.HasPrefix(val, "inset(")
+	case "clip-path":
+		return val != "" && val != "none"
+	case "transform":
+		return zeroScale(val)
 	case "text-indent", "left", "top", "right", "bottom", "margin-left", "margin-top":
 		return farOffscreen(val)
 	}
@@ -188,6 +196,25 @@ func hiddenDecl(prop, val string) bool {
 func zeroValue(v string) bool {
 	num := strings.TrimRight(v, "abcdefghijklmnopqrstuvwxyz%")
 	return num != "" && strings.Trim(num, "0.") == ""
+}
+
+// zeroScale says a transform scales to nothing: scale, scalex or scaley with a zero first
+// argument.
+func zeroScale(v string) bool {
+	for _, fn := range []string{"scale(", "scalex(", "scaley("} {
+		i := strings.Index(v, fn)
+		if i < 0 {
+			continue
+		}
+		args := v[i+len(fn):]
+		if end := strings.IndexAny(args, ",)"); end >= 0 {
+			args = args[:end]
+		}
+		if zeroValue(strings.TrimSpace(args)) {
+			return true
+		}
+	}
+	return false
 }
 
 // tinyFont says a size is zero in any unit, or one pixel or point or less.

@@ -17,9 +17,16 @@
 //     defanged (hxxps://host), never as a live URL: the path, query and fragment are free
 //     text the sender writes, so none is kept. Bare http and https URLs in plain text, and
 //     the markdown image and link syntax, are defanged the same way.
-//   - The Body of the record is plain text for a model to read as data. It must never be
-//     rendered (as HTML, markdown or a clickable link) by any consumer: defanging makes it
-//     inert, it does not make it safe to display as markup.
+//   - The whole record (Body, Subject, From, headers and attachment names) is plain text for a
+//     model to read as data. It must never be rendered (as HTML, markdown or a clickable
+//     link) by any consumer: defanging makes it inert, it does not make it safe to display as
+//     markup. URLs (http, https, ftp, data, javascript) in every field are defanged.
+//   - A style block counts wherever it stands in the document, for the elements before it as
+//     well as after. An unclosed head element drops the whole message after it (and flags
+//     malformed-html), since a head's content is skipped to its end.
+//   - Whether a rune is unassigned (category Cn) follows the Unicode tables of the Go
+//     toolchain that built the binary, so pin the toolchain: a newer one may keep a rune an
+//     older one dropped.
 //   - A style block with any rule that hides text (display, visibility, colour white or near
 //     white, a zero or one pixel font, a zero line or box height, clipping, a far negative
 //     offset, or a CSS escape this package cannot read) is flagged hidden-text, and an
@@ -37,7 +44,11 @@
 //   - Quoted-reply history is left in the body and is not treated specially.
 package sanitise
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
+)
 
 // The hard bounds. A field over its Max is truncated and flagged; over its Hard bound the
 // message is refused, since the sanitiser will not spend work on input it cannot judge.
@@ -52,7 +63,12 @@ const (
 	MaxInvalidUTF8  = 16
 	MaxHTMLDepth    = 256
 	// MaxMarkRun is the most combining marks (category Mn) kept in a row.
-	MaxMarkRun = 3
+	MaxMarkRun = textcheck.MaxMarkRun
+	// The most a link target may hold: a scheme, a mailto address, a host and one host label.
+	MaxSchemeBytes = 16
+	MaxAddrBytes   = 254
+	MaxHostBytes   = 253
+	MaxLabelBytes  = 63
 )
 
 // The refusals: no record comes back with any of them.

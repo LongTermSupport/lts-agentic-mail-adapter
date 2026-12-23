@@ -195,5 +195,5 @@ func (r *run) field(name, s string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return r.cut(name, r.cleanLine(s), MaxHeaderBytes, trimSpace), nil
+	return r.cut(name, r.defangText(r.cleanLine(s)), MaxHeaderBytes, trimSpace), nil
 }
