@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
@@ -158,6 +159,11 @@ func check(req Request) (Request, error) {
 	// its own, past every recipient rule.
 	if textcheck.HasHidden(req.Channel) || textcheck.HasHidden(req.To) || textcheck.HasHidden(req.Subject) {
 		return Request{}, errors.New("the request's channel, recipient or subject holds a control or hidden character")
+	}
+	// A human approves what a screen shows, so the body holds nothing a screen does not show. Lines
+	// end in LF alone; the submission writes the line ends the mail needs.
+	if textcheck.HasHidden(strings.NewReplacer("\n", "", "\t", "").Replace(req.Body)) {
+		return Request{}, errors.New("the request's body holds a control or hidden character")
 	}
 	return req, nil
 }

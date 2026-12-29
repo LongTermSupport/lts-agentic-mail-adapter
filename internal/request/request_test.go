@@ -144,6 +144,29 @@ func TestAHeaderValueWithAControlOrHiddenCharacterIsRefused(t *testing.T) {
 	}
 }
 
+func TestABodyWithAHiddenCharacterIsRefusedAndLinesAndTabsAreKept(t *testing.T) {
+	r := roster{coordinator: coordinator}
+	read := func(text string) (Request, Verdict) {
+		return Read(r, msg(coordinator, `{"v":1,"channel":"main","to":"a@b.example","subject":"s","body":"`+text+`"}`))
+	}
+	for name, hidden := range map[string]string{
+		"a carriage return":        `\r\n`,
+		"a nul":                    `\u0000`,
+		"an escape":                `\u001b`,
+		"a zero width space":       `\u200b`,
+		"a right-to-left override": `\u202e`,
+		"a tag character":          `\udb40\udc41`,
+		"a line separator":         `\u2028`,
+	} {
+		if _, v := read("one" + hidden + "two"); v != Refused {
+			t.Errorf("%s in the body: decided %v, want Refused", name, v)
+		}
+	}
+	if req, v := read(`one\n\n\ttwo`); v != IsRequest || req.Body != "one\n\n\ttwo" {
+		t.Errorf("lines and a tab: decided %v, body %q", v, req.Body)
+	}
+}
+
 func TestAPlainNonASCIISubjectIsRead(t *testing.T) {
 	r := roster{coordinator: coordinator}
 	req, v := Read(r, msg(coordinator, `{"v":1,"channel":"main","to":"a@b.example","subject":"Grüße, 你好","body":"b"}`))
