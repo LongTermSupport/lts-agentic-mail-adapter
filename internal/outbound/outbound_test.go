@@ -55,7 +55,7 @@ func msg(sender, text string) request.Message {
 
 func policy(t *testing.T, rules []patterns.Rule) Policy {
 	t.Helper()
-	p, err := LoadPolicy(mailbox, rules)
+	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn}, rules)
 	if err != nil {
 		t.Fatal(err)
 	}
