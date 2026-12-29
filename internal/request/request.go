@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
@@ -21,11 +22,13 @@ const MaxBytes = 256 * 1024
 // MailOutRoom is the room a request is read in.
 const MailOutRoom = "mail-out"
 
-// Message is one bus message as the sender reads it: who sent it, in which room, its text.
+// Message is one bus message as the sender reads it: who sent it, in which room, its text, and when
+// the homeserver received it, which is fixed for the event however often it is read.
 type Message struct {
 	Sender string
 	Room   string
 	Body   string
+	At     time.Time
 }
 
 // Roster is what the origin check asks of the team's records: the current coordinator, which
