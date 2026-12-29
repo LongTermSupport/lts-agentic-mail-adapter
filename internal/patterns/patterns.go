@@ -72,8 +72,9 @@ type rule struct {
 // Set is a parsed list of rules, in the order they were given.
 type Set struct{ rules []rule }
 
-// Parse reads rules strictly. A rule of no kind, an exclude with approval = none, or a pattern
-// that is none of the five forms refuses the whole list, naming the rule.
+// Parse reads rules strictly. A rule of no kind, an exclude with approval = none, approval = none
+// on a pattern that covers addresses anyone may obtain, or a pattern that is none of the five forms
+// refuses the whole list, naming the rule.
 func Parse(rules []Rule) (Set, error) {
 	out := make([]rule, 0, len(rules))
 	for i, r := range rules {
@@ -98,6 +99,11 @@ func parseRule(r Rule) (rule, error) {
 		return rule{}, err
 	}
 	p.kind, p.none = r.Kind, r.ApprovalNone
+	if p.none {
+		if err := checkNoApproval(p); err != nil {
+			return rule{}, err
+		}
+	}
 	return p, nil
 }
 

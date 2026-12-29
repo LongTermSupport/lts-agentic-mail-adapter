@@ -40,8 +40,8 @@ func TestEachPatternFormMatchesWhatItNames(t *testing.T) {
 		"star never crosses at":           {"info*@example.org", "info@evil.org@example.org", false},
 		"catch-all":                       {"*", "any@where.example", true},
 	} {
-		set := mustParse(t, allowNone(tc.pattern))
-		got := set.Decide(tc.addr) == SendWithoutHuman
+		// An exclude, since every form may be one.
+		got := mustParse(t, exclude(tc.pattern)).Decide(tc.addr) == Refuse
 		if got != tc.match {
 			t.Errorf("%s: %q against %q matched %v, want %v", name, tc.pattern, tc.addr, got, tc.match)
 		}
@@ -82,18 +82,47 @@ func TestAMalformedPatternRefusesTheWholeList(t *testing.T) {
 	}
 }
 
-func TestAnExcludeBeatsAnAllowAndACatchAll(t *testing.T) {
-	set := mustParse(t, allowNone("*"), allowNone("*@example.org"), exclude("boss@example.org"))
-	if got := set.Decide("boss@example.org"); got != Refuse {
-		t.Errorf("an excluded recipient decided %v, want Refuse", got)
+func TestNoApprovalIsRefusedWhereAnyoneMayHoldAnAddress(t *testing.T) {
+	for _, p := range []string{
+		"*",
+		"*@gmail.com", "info*@gmail.com", "*@googlemail.com", "*@outlook.com", "*@hotmail.co.uk", "*@yahoo.co.jp",
+		"*@mail.yahoo.com", "*@icloud.com", "*@proton.me", "*@gmx.net",
+		"*@*.co.uk", "*@*.gmail.com", "*@*.github.io",
+	} {
+		if _, err := Parse([]Rule{allowNone(p)}); err == nil {
+			t.Errorf("%q with approval = none was accepted", p)
+		}
+		if _, err := Parse([]Rule{allow(p), exclude(p)}); err != nil {
+			t.Errorf("%q with an approval, or as an exclude, was refused: %v", p, err)
+		}
 	}
-	if got := set.Decide("other@example.org"); got != SendWithoutHuman {
-		t.Errorf("another recipient decided %v, want SendWithoutHuman", got)
+	for _, p := range []string{"bob@gmail.com", "*@example.org", "*@*.example.org", "*@example.co.uk", "*@live.example.org"} {
+		if _, err := Parse([]Rule{allowNone(p)}); err != nil {
+			t.Errorf("%q with approval = none was refused: %v", p, err)
+		}
+	}
+}
+
+func TestAnExcludeBeatsAnAllowAndACatchAll(t *testing.T) {
+	for name, tc := range map[string]struct {
+		allow Rule
+		other Decision
+	}{
+		"an allow with approval = none": {allowNone("*@example.org"), SendWithoutHuman},
+		"a catch-all":                   {allow("*"), NeedHuman},
+	} {
+		set := mustParse(t, tc.allow, exclude("boss@example.org"))
+		if got := set.Decide("boss@example.org"); got != Refuse {
+			t.Errorf("%s: an excluded recipient decided %v, want Refuse", name, got)
+		}
+		if got := set.Decide("other@example.org"); got != tc.other {
+			t.Errorf("%s: another recipient decided %v, want %v", name, got, tc.other)
+		}
 	}
 }
 
 func TestAPlusTagDoesNotEscapeAnExclude(t *testing.T) {
-	set := mustParse(t, allowNone("*"), exclude("boss@example.org"))
+	set := mustParse(t, allowNone("*@example.org"), exclude("boss@example.org"))
 	for _, addr := range []string{"boss+invoice@example.org", "boss+a+b@example.org"} {
 		if got := set.Decide(addr); got != Refuse {
 			t.Errorf("%s decided %v, want Refuse", addr, got)

@@ -35,6 +35,55 @@ func TestASecretInTheSubjectOrBodyIsRefused(t *testing.T) {
 	}
 }
 
+// The shapes teamchat's own list refuses on the bus: mail leaving the organisation gets no weaker one.
+func TestEverySecretShapeOfTheBusIsRefused(t *testing.T) {
+	s := mustNew(t, Config{})
+	run := strings.Repeat("a1", 20)
+	for name, text := range map[string]string{
+		"a temporary access key id": "AS" + "IA" + "ABCDEFGHIJKLMNOP",
+		"a shorter code host token": "gh" + "p_" + strings.Repeat("a1", 15),
+		"a fine-grained token":      "github" + "_pat_" + run,
+		"a chat token of type o":    "xo" + "xo-1234567890-abcdefghij",
+		"a model provider key":      "key: s" + "k-" + run,
+		"a maps key":                "AI" + "za" + strings.Repeat("a", 35),
+		"a signed web token":        "ey" + "Jabcdefgh." + "abcdefgh1." + "abcdefgh2",
+		"a short bearer":            "bearer " + "abcdefghij123456",
+		"a vault text":              "$ANSIBLE" + "_VAULT;1.1;AES256",
+		"an upper-case url":         "HTTPS://user:" + "hunter2secret@host.example/",
+		"an assignment":             "pass" + "word=hunter2hunter2",
+		"a prefixed assignment":     "DB_PASS" + "WORD: hunter2hunter2",
+		"a quoted assignment":       `"api` + `_key": "abcdefgh12"`,
+	} {
+		if err := s.Check(Draft{Subject: "ok", Body: text}); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+	for _, text := range []string{
+		"The risk-assessment-for-the-whole-project is attached to the wiki.",
+		"Your password: see the desk.",
+	} {
+		if err := s.Check(Draft{Subject: "ok", Body: text}); err != nil {
+			t.Errorf("plain text %q refused: %v", text, err)
+		}
+	}
+}
+
+func TestASecretInTheRecipientIsRefused(t *testing.T) {
+	s := mustNew(t, Config{})
+	to := "gh" + "p_" + strings.Repeat("a1", 18) + "@example.org"
+	if err := s.Check(Draft{To: to, Subject: "ok", Body: "ok"}); err == nil {
+		t.Error("a token as the local part passed")
+	}
+	// An address is lower-cased before it gets here, so a shape with capitals is met without them.
+	lower := "ak" + "ia" + "abcdefghijklmnop" + "@example.org"
+	if err := s.Check(Draft{To: lower, Subject: "ok", Body: "ok"}); err == nil {
+		t.Error("a lower-cased key id as the local part passed")
+	}
+	if err := s.Check(Draft{To: "bob.smith@example.org", Subject: "ok", Body: "ok"}); err != nil {
+		t.Errorf("a plain recipient refused: %v", err)
+	}
+}
+
 func TestPlainMailPasses(t *testing.T) {
 	s := mustNew(t, Config{})
 	d := Draft{Subject: "Meeting on Tuesday", Body: "Hello Bob,\nThe key point is the schedule.\nTokens of appreciation, Alice.\n"}

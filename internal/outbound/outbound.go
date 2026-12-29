@@ -132,7 +132,7 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 	if decision == patterns.Refuse {
 		return refuse(res, ReasonExcluded)
 	}
-	if err := d.Scrub.Check(scrub.Draft{Subject: req.Subject, Body: req.Body}); err != nil {
+	if err := d.Scrub.Check(scrub.Draft{To: to, Subject: req.Subject, Body: req.Body}); err != nil {
 		return refuse(res, ReasonScrub)
 	}
 	state, err := d.Ledger.State(requestID)
