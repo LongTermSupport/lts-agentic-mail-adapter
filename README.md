@@ -1,4 +1,4 @@
-<img src="assets/branding/agentic-favicon.svg" width="48" alt="agentic team">
+<img src="assets/branding/agentic-favicon.svg" width="48" alt="project icon">
 
 # lts-agentic-mail-adapter
 
