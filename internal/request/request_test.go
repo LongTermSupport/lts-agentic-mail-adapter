@@ -114,6 +114,44 @@ func TestACoordinatorsMalformedRequestIsRefusedByName(t *testing.T) {
 	}
 }
 
+func TestAHeaderValueWithAControlOrHiddenCharacterIsRefused(t *testing.T) {
+	r := roster{coordinator: coordinator}
+	for name, hidden := range map[string]string{
+		"crlf and a bcc":       `\r\nBcc: x@example.invalid`,
+		"a bare cr":            `\r`,
+		"a bare lf":            `\n`,
+		"a nul":                `\u0000`,
+		"a tab":                `\t`,
+		"a delete":             `\u007f`,
+		"a next line":          `\u0085`,
+		"a line separator":     `\u2028`,
+		"a zero width space":   `\u200b`,
+		"a right-to-left mark": `\u202e`,
+		"a no-break space":     `\u00a0`,
+		"a tag character":      `\udb40\udc41`,
+		"a lone surrogate":     `\ud800`,
+		"a variation selector": `\ufe0f`,
+	} {
+		for field, body := range map[string]string{
+			"subject": `{"v":1,"channel":"main","to":"a@b.example","subject":"Hello` + hidden + `","body":"b"}`,
+			"to":      `{"v":1,"channel":"main","to":"a@b.example` + hidden + `","subject":"s","body":"b"}`,
+			"channel": `{"v":1,"channel":"main` + hidden + `","to":"a@b.example","subject":"s","body":"b"}`,
+		} {
+			if req, v := Read(r, msg(coordinator, body)); v != Refused {
+				t.Errorf("%s in the %s: decided %v, want Refused (request %+v)", name, field, v, req)
+			}
+		}
+	}
+}
+
+func TestAPlainNonASCIISubjectIsRead(t *testing.T) {
+	r := roster{coordinator: coordinator}
+	req, v := Read(r, msg(coordinator, `{"v":1,"channel":"main","to":"a@b.example","subject":"Grüße, 你好","body":"b"}`))
+	if v != IsRequest || req.Subject != "Grüße, 你好" {
+		t.Errorf("decided %v, subject %q", v, req.Subject)
+	}
+}
+
 func TestTheSizeBoundIsCheckedBeforeParsing(t *testing.T) {
 	r := roster{coordinator: coordinator}
 	huge := strings.Repeat("{", MaxBytes+1)

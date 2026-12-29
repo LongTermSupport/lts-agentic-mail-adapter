@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
 
 // MaxBytes is the largest request body read at all, checked before parsing.
@@ -150,6 +152,11 @@ func parse(body string) (Request, error) {
 	}
 	if req.Channel == "" || req.To == "" || req.Subject == "" || req.Body == "" {
 		return Request{}, errors.New("the request has an empty field")
+	}
+	// Each of these becomes, or chooses, a header value: a CR or LF in one would write a header of
+	// its own, past every recipient rule.
+	if textcheck.HasHidden(req.Channel) || textcheck.HasHidden(req.To) || textcheck.HasHidden(req.Subject) {
+		return Request{}, errors.New("the request's channel, recipient or subject holds a control or hidden character")
 	}
 	return req, nil
 }
