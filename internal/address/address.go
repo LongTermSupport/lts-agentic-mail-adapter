@@ -65,11 +65,15 @@ func canonicalLocal(local string) (string, error) {
 		return "", errors.New("the local part has an empty dot-atom")
 	}
 	for _, r := range local {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || strings.ContainsRune(atext, r)) {
+		if !isLetterOrDigit(r) && r != '.' && !strings.ContainsRune(atext, r) {
 			return "", fmt.Errorf("the local part holds %q", r)
 		}
 	}
 	return strings.ToLower(local), nil
+}
+
+func isLetterOrDigit(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 }
 
 func canonicalDomain(domain string) (string, error) {
@@ -94,7 +98,7 @@ func canonicalDomain(domain string) (string, error) {
 			return "", errors.New("the domain has an empty, over-long or hyphen-edged label")
 		}
 		for _, r := range l {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			if !isLetterOrDigit(r) && r != '-' {
 				return "", fmt.Errorf("the domain holds %q", r)
 			}
 		}

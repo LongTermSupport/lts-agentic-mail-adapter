@@ -145,12 +145,14 @@ func validLocal(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || strings.ContainsRune(atext, r)) {
+		if !isLowerOrDigit(r) && r != '.' && !strings.ContainsRune(atext, r) {
 			return false
 		}
 	}
 	return true
 }
+
+func isLowerOrDigit(r rune) bool { return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' }
 
 func validDomain(s string) bool {
 	labels := strings.Split(s, ".")
@@ -162,7 +164,7 @@ func validDomain(s string) bool {
 			return false
 		}
 		for _, r := range l {
-			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+			if !isLowerOrDigit(r) && r != '-' {
 				return false
 			}
 		}
@@ -172,14 +174,13 @@ func validDomain(s string) bool {
 
 // matches is whether r names addr, a canonical recipient.
 func (r rule) matches(addr string) bool {
-	if r.form == formAny {
-		return true
-	}
 	local, domain, ok := strings.Cut(addr, "@")
 	if !ok || strings.Contains(domain, "@") {
 		return false
 	}
 	switch r.form {
+	case formAny:
+		return true
 	case formExact:
 		return local == r.local && domain == r.domain
 	case formDomain:

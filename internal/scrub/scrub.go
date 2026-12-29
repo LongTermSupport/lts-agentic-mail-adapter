@@ -44,7 +44,7 @@ type Draft struct {
 // Scrubber checks drafts. Build it with New.
 type Scrubber struct {
 	patterns []*regexp.Regexp
-	max      int
+	maxBody  int
 }
 
 // New compiles the floor and the configured patterns. A pattern that does not compile, an empty
@@ -53,12 +53,12 @@ func New(c Config) (*Scrubber, error) {
 	if c.MaxBodyBytes < 0 {
 		return nil, errors.New("scrub: the body bound is negative")
 	}
-	max := c.MaxBodyBytes
-	if max == 0 {
-		max = DefaultMaxBodyBytes
+	bound := c.MaxBodyBytes
+	if bound == 0 {
+		bound = DefaultMaxBodyBytes
 	}
 	all := append(append([]string{}, floor...), c.ExtraPatterns...)
-	s := &Scrubber{max: max}
+	s := &Scrubber{maxBody: bound}
 	for i, p := range all {
 		if p == "" {
 			return nil, fmt.Errorf("scrub: pattern %d is empty", i+1)
@@ -84,8 +84,8 @@ func (s *Scrubber) Check(d Draft) error {
 	if len(d.Subject) > MaxSubjectBytes {
 		return fmt.Errorf("scrub: the subject is over %d bytes", MaxSubjectBytes)
 	}
-	if len(d.Body) > s.max {
-		return fmt.Errorf("scrub: the body is over %d bytes", s.max)
+	if len(d.Body) > s.maxBody {
+		return fmt.Errorf("scrub: the body is over %d bytes", s.maxBody)
 	}
 	for i, re := range s.patterns {
 		if re.MatchString(d.Subject) || re.MatchString(d.Body) {

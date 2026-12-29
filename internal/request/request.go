@@ -94,8 +94,6 @@ func Read(r Roster, m Message) (Request, Verdict) {
 	return Request{}, Ignored
 }
 
-var keys = []string{"v", "channel", "to", "subject", "body"}
-
 func parse(body string) (Request, error) {
 	if len(body) > MaxBytes {
 		return Request{}, errors.New("the request is larger than the bound")
@@ -104,40 +102,13 @@ func parse(body string) (Request, error) {
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return Request{}, errors.New("the request is not a JSON object")
 	}
-	seen := map[string]bool{}
 	var version int
 	var req Request
-	for dec.More() {
-		keyTok, err := dec.Token()
-		if err != nil {
-			return Request{}, fmt.Errorf("the request does not parse: %w", err)
-		}
-		key, isString := keyTok.(string)
-		if !isString {
-			return Request{}, errors.New("the request object has a key that is no string")
-		}
-		if seen[key] {
-			return Request{}, fmt.Errorf("the request names %q twice", key)
-		}
-		seen[key] = true
-		var dst any
-		switch key {
-		case "v":
-			dst = &version
-		case "channel":
-			dst = &req.Channel
-		case "to":
-			dst = &req.To
-		case "subject":
-			dst = &req.Subject
-		case "body":
-			dst = &req.Body
-		default:
-			return Request{}, fmt.Errorf("the request holds the unknown key %q", key)
-		}
-		if err := dec.Decode(dst); err != nil {
-			return Request{}, fmt.Errorf("the request's %q is the wrong type: %w", key, err)
-		}
+	fields := map[string]any{
+		"v": &version, "channel": &req.Channel, "to": &req.To, "subject": &req.Subject, "body": &req.Body,
+	}
+	if err := decodeFields(dec, fields); err != nil {
+		return Request{}, err
 	}
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
 		return Request{}, errors.New("the request object is not closed")
@@ -145,14 +116,41 @@ func parse(body string) (Request, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Request{}, errors.New("the request has data after its object")
 	}
-	for _, k := range keys {
-		if !seen[k] {
-			return Request{}, fmt.Errorf("the request lacks %q", k)
-		}
-	}
 	if version != 1 {
 		return Request{}, fmt.Errorf("the request is version %d, not 1", version)
 	}
+	return check(req)
+}
+
+// decodeFields reads the members of the object dec is in, each of fields exactly once and nothing
+// else, into the pointers fields holds. A field read is taken out of fields.
+func decodeFields(dec *json.Decoder, fields map[string]any) error {
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return fmt.Errorf("the request does not parse: %w", err)
+		}
+		key, isString := keyTok.(string)
+		if !isString {
+			return errors.New("the request object has a key that is no string")
+		}
+		dst, wanted := fields[key]
+		if !wanted {
+			return fmt.Errorf("the request holds %q twice, or it is an unknown key", key)
+		}
+		delete(fields, key)
+		if err := dec.Decode(dst); err != nil {
+			return fmt.Errorf("the request's %q is the wrong type: %w", key, err)
+		}
+	}
+	if len(fields) > 0 {
+		return fmt.Errorf("the request lacks %d of its fields", len(fields))
+	}
+	return nil
+}
+
+// check is req when every field may go into a mail.
+func check(req Request) (Request, error) {
 	if req.Channel == "" || req.To == "" || req.Subject == "" || req.Body == "" {
 		return Request{}, errors.New("the request has an empty field")
 	}
