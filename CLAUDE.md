@@ -1,6 +1,7 @@
 # lts-agentic-mail-adapter: agent instructions
 
-A mail adapter; what it is and its rules are in [README.md](README.md).
+A mail adapter: what it is, in [README.md](README.md); its fixed rules, in
+[the adapter plan](CLAUDE/Plan/00001-mail-adapter/PLAN.md).
 
 - Work is planned in [CLAUDE/Plan/](CLAUDE/Plan/README.md): create a plan with
   `CLAUDE/Plan/mkplan.bash "<kebab-name>"`, never by hand.
