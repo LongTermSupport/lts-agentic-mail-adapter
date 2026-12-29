@@ -16,7 +16,6 @@ func TestCanonicalRecipient(t *testing.T) {
 		"punycode":             {"alice@bücher.example", "alice@xn--bcher-kva.example"},
 		"already punycode":     {"alice@xn--bcher-kva.example", "alice@xn--bcher-kva.example"},
 		"plus tag":             {"alice+tag@example.org", "alice+tag@example.org"},
-		"surrounding spaces":   {"  alice@example.org ", "alice@example.org"},
 		"upper-case punycode":  {"alice@BÜCHER.example", "alice@xn--bcher-kva.example"},
 		"subdomain, many dots": {"a@mail.eu.example.org", "a@mail.eu.example.org"},
 	} {
@@ -57,6 +56,11 @@ func TestCanonicalRefusesWhatTheContractListsAndRepairsNothing(t *testing.T) {
 		"leading hyphen":    "alice@-example.org",
 		"empty label":       "alice@example..org",
 		"double trailing":   "alice@example.org..",
+		"percent routing":   "alice%other.example@relay.example",
+		"bang routing":      "other.example!alice@relay.example",
+		"leading space":     " alice@example.org",
+		"trailing space":    "alice@example.org ",
+		"only spaces":       "  ",
 	} {
 		if got, err := Canonical([]string{in}); err == nil {
 			t.Errorf("%s: %q was accepted as %q", name, in, got)

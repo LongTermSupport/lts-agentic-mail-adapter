@@ -18,18 +18,19 @@ const (
 )
 
 // atext is what a dot-atom local part may hold besides letters and digits (RFC 5322); a quoted
-// string is not one of the forms taken.
-const atext = "!#$%&'*+/=?^_`{|}~-"
+// string is not one of the forms taken, and neither are percent and bang, which a relay may read as
+// a route to another address than the one matched.
+const atext = "#$&'*+/=?^_`{|}~-"
 
 // Canonical is the one canonical recipient of recipients: exactly one address, lower-cased, its
 // domain without a trailing dot and in punycode. Cc, Bcc, a second recipient, a quoted local part,
-// a comment, an IP-literal domain, a group, a display name, a list and any control character
-// (CR and LF among them) are refused.
+// a comment, an IP-literal domain, a group, a display name, a list, percent or bang routing, a
+// space anywhere (at either end too) and any control character (CR and LF among them) are refused.
 func Canonical(recipients []string) (string, error) {
 	if len(recipients) != 1 {
 		return "", fmt.Errorf("exactly one recipient is allowed, got %d", len(recipients))
 	}
-	raw := strings.Trim(recipients[0], " ")
+	raw := recipients[0]
 	if raw == "" {
 		return "", errors.New("the recipient is empty")
 	}

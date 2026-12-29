@@ -136,8 +136,9 @@ func parsePattern(s string) (rule, error) {
 	return rule{form: formExact, local: local, domain: domain}, nil
 }
 
-// atext is what the local part may hold besides lower-case letters, digits and dots.
-const atext = "!#$%&'+/=?^_`{|}~-"
+// atext is what the local part may hold besides lower-case letters, digits and dots. Percent and
+// bang are not in it: internal/address refuses them in a recipient.
+const atext = "#$&'+/=?^_`{|}~-"
 
 func validLocal(s string) bool {
 	if s == "" || strings.HasPrefix(s, ".") || strings.HasSuffix(s, ".") || strings.Contains(s, "..") {

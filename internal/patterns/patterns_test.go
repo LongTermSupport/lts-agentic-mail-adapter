@@ -64,6 +64,11 @@ func TestAMalformedPatternRefusesTheWholeList(t *testing.T) {
 		"subdomain star only":  "a@*.example.org",
 		"a bare double star":   "**",
 		"a trailing dot":       "a@example.org.",
+		"percent routing":      "a%other.example@example.org",
+		"bang routing":         "other.example!a@example.org",
+		"a percent prefix":     "a%*@example.org",
+		"a leading space":      " a@example.org",
+		"a trailing space":     "a@example.org ",
 	} {
 		if _, err := Parse([]Rule{allow("ok@example.org"), allow(p)}); err == nil {
 			t.Errorf("%s: %q was accepted", name, p)
