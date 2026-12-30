@@ -152,8 +152,13 @@ func TestNoMailNoBudgetOrAFullAnswerListServeNothing(t *testing.T) {
 	}
 	r = newRig("a")
 	r.store.state.Answers = []fetch.Answer{{ID: "x"}, {ID: "y"}}
-	if got := r.next(); got != nothing || len(r.spend.taken) != 0 {
+	// Nothing passes the answers on: that is a fault to see, not an empty queue.
+	want := reply{code: http.StatusServiceUnavailable}
+	if got := r.next(); got != want || len(r.spend.taken) != 0 {
 		t.Fatalf("full: %+v", got)
+	}
+	if len(r.failures) != 1 || !strings.Contains(r.failures[0].Error(), "answer list is full") {
+		t.Fatalf("reported %v", r.failures)
 	}
 }
 

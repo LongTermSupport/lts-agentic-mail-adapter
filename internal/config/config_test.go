@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -14,16 +15,9 @@ import (
 
 const fakeWords = "not a real one"
 
-func good() map[string]string {
+func serveVars() map[string]string {
 	return map[string]string{
-		"MAIL_ADAPTER_IMAP_HOST":                "imap.example.org",
-		"MAIL_ADAPTER_IMAP_PORT":                "993",
-		"MAIL_ADAPTER_IMAP_TLS_NAME":            "mail.example.org",
-		"MAIL_ADAPTER_IMAP_USER":                "team@example.org",
-		"MAIL_ADAPTER_IMAP_PASSWORD":            fakeWords,
-		"MAIL_ADAPTER_IMAP_MAILBOX":             "INBOX",
 		"MAIL_ADAPTER_INBOX_ID":                 "team",
-		"MAIL_ADAPTER_MAX_MESSAGE_BYTES":        "1048576",
 		"MAIL_ADAPTER_BUDGET_PER_DAY":           "50",
 		"MAIL_ADAPTER_BUDGET_PER_INBOX_PER_DAY": "20",
 		"MAIL_ADAPTER_BUDGET_RESERVE":           "5",
@@ -35,6 +29,29 @@ func good() map[string]string {
 	}
 }
 
+func fetchVars() map[string]string {
+	return map[string]string{
+		"MAIL_ADAPTER_IMAP_HOST":         "imap.example.org",
+		"MAIL_ADAPTER_IMAP_PORT":         "993",
+		"MAIL_ADAPTER_IMAP_TLS_NAME":     "mail.example.org",
+		"MAIL_ADAPTER_IMAP_USER":         "team@example.org",
+		"MAIL_ADAPTER_IMAP_PASSWORD":     fakeWords,
+		"MAIL_ADAPTER_IMAP_MAILBOX":      "INBOX",
+		"MAIL_ADAPTER_MAX_MESSAGE_BYTES": "1048576",
+		"MAIL_ADAPTER_QUEUE_FILE":        "/var/lib/adapter/queue.json",
+		"MAIL_ADAPTER_QUEUE_MAX":         "100",
+	}
+}
+
+// loaders are the two programs' configurations and a whole environment for each.
+var loaders = map[string]struct {
+	load func([]string) (Config, error)
+	good func() map[string]string
+}{
+	"serve": {LoadServe, serveVars},
+	"fetch": {LoadFetch, fetchVars},
+}
+
 func environ(vars map[string]string) []string {
 	out := []string{"PATH=/bin", "HOME=/"}
 	for k, v := range vars {
@@ -44,10 +61,26 @@ func environ(vars map[string]string) []string {
 	return out
 }
 
-func TestLoadReadsEveryField(t *testing.T) {
-	c, err := Load(environ(good()))
+func TestLoadServeReadsEveryField(t *testing.T) {
+	c, err := LoadServe(environ(serveVars()))
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatalf("LoadServe: %v", err)
+	}
+	if c.InboxID != "team" || c.ReaderToken.Reveal() != fakeWords || c.Socket != "/run/adapter/reader.sock" {
+		t.Fatalf("got %+v", c)
+	}
+	if c.Budget != (budget.Limits{PerDay: 50, PerInboxPerDay: 20, Reserve: 5}) || c.BudgetStateFile != "/var/lib/adapter/budget.json" {
+		t.Fatalf("budget %+v %q", c.Budget, c.BudgetStateFile)
+	}
+	if c.QueueFile != "/var/lib/adapter/queue.json" || c.QueueMax != 100 {
+		t.Fatalf("queue %+v", c)
+	}
+}
+
+func TestLoadFetchReadsEveryField(t *testing.T) {
+	c, err := LoadFetch(environ(fetchVars()))
+	if err != nil {
+		t.Fatalf("LoadFetch: %v", err)
 	}
 	if c.IMAPHost != "imap.example.org" || c.IMAPPort != 993 || c.IMAPTLSName != "mail.example.org" {
 		t.Fatalf("server %+v", c)
@@ -55,23 +88,37 @@ func TestLoadReadsEveryField(t *testing.T) {
 	if c.IMAPUser != "team@example.org" || c.IMAPMailbox != "INBOX" || c.IMAPPassword.Reveal() != fakeWords {
 		t.Fatalf("mailbox %+v", c)
 	}
-	if c.InboxID != "team" || c.MaxMessageBytes != 1048576 || c.ReaderToken.Reveal() != fakeWords {
+	if c.MaxMessageBytes != 1048576 || c.QueueFile != "/var/lib/adapter/queue.json" || c.QueueMax != 100 {
 		t.Fatalf("got %+v", c)
 	}
-	if c.Budget != (budget.Limits{PerDay: 50, PerInboxPerDay: 20, Reserve: 5}) || c.BudgetStateFile != "/var/lib/adapter/budget.json" {
-		t.Fatalf("budget %+v %q", c.Budget, c.BudgetStateFile)
-	}
-	if c.QueueFile != "/var/lib/adapter/queue.json" || c.QueueMax != 100 || c.Socket != "/run/adapter/reader.sock" {
-		t.Fatalf("queue %+v", c)
+}
+
+// Neither program holds the other's secret: it will not start with it set.
+func TestEachProgramRefusesTheOthersVariables(t *testing.T) {
+	for name, other := range map[string]map[string]string{"serve": fetchVars(), "fetch": serveVars()} {
+		l := loaders[name]
+		for variable, value := range other {
+			vars := l.good()
+			if _, shared := vars[variable]; shared {
+				continue
+			}
+			vars[variable] = value
+			_, err := l.load(environ(vars))
+			if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), variable) || strings.Contains(err.Error(), fakeWords) {
+				t.Errorf("%s with %s: got %v", name, variable, err)
+			}
+		}
 	}
 }
 
 func TestEveryVariableIsRequired(t *testing.T) {
-	for name := range good() {
-		vars := good()
-		delete(vars, name)
-		if _, err := Load(environ(vars)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
-			t.Errorf("without %s: got %v", name, err)
+	for program, l := range loaders {
+		for name := range l.good() {
+			vars := l.good()
+			delete(vars, name)
+			if _, err := l.load(environ(vars)); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s without %s: got %v", program, name, err)
+			}
 		}
 	}
 }
@@ -95,59 +142,76 @@ func TestBadValuesNameTheVariableAndNotTheValue(t *testing.T) {
 		"MAIL_ADAPTER_SOCKET":                   {"", "zzvalue.sock", "/zzvalue" + strings.Repeat("x", maxSocketPath)},
 		"MAIL_ADAPTER_READER_TOKEN":             {"", "zzvalue\n"},
 	}
-	for name, values := range bad {
-		for _, value := range values {
-			vars := good()
-			vars[name] = value
-			_, err := Load(environ(vars))
-			if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "BUDGET") && !strings.Contains(err.Error(), name) {
-				t.Errorf("%s=%q: got %v", name, value, err)
+	tried := map[string]bool{}
+	for program, l := range loaders {
+		for name, values := range bad {
+			if _, mine := l.good()[name]; !mine {
 				continue
 			}
-			if strings.Contains(err.Error(), "zzvalu") {
-				t.Errorf("%s: the error carries the value: %v", name, err)
+			tried[name] = true
+			for _, value := range values {
+				vars := l.good()
+				vars[name] = value
+				_, err := l.load(environ(vars))
+				if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "BUDGET") && !strings.Contains(err.Error(), name) {
+					t.Errorf("%s %s=%q: got %v", program, name, value, err)
+					continue
+				}
+				if strings.Contains(err.Error(), "zzvalu") {
+					t.Errorf("%s: the error carries the value: %v", name, err)
+				}
 			}
 		}
+	}
+	if got, want := slices.Sorted(maps.Keys(tried)), slices.Sorted(maps.Keys(bad)); !slices.Equal(got, want) {
+		t.Fatalf("tried %q", got)
 	}
 }
 
 func TestAnUnknownOrRepeatedVariableOfOursIsRefused(t *testing.T) {
 	for name, extra := range map[string]string{
-		"unknown":  "MAIL_ADAPTER_IMAP_HOTS=zzvalue",
-		"repeated": "MAIL_ADAPTER_INBOX_ID=zzvalue",
+		"unknown":  "MAIL_ADAPTER_QUEUE_MAXX=zzvalue",
+		"repeated": "MAIL_ADAPTER_QUEUE_MAX=zzvalue",
 	} {
-		_, err := Load(append(environ(good()), extra))
-		if !errors.Is(err, ErrConfig) || strings.Contains(err.Error(), "zzvalue") {
-			t.Errorf("%s: got %v", name, err)
+		for program, l := range loaders {
+			_, err := l.load(append(environ(l.good()), extra))
+			if !errors.Is(err, ErrConfig) || strings.Contains(err.Error(), "zzvalue") {
+				t.Errorf("%s %s: got %v", program, name, err)
+			}
 		}
 	}
 }
 
 func TestEveryProblemIsReportedAtOnce(t *testing.T) {
-	_, err := Load(nil)
-	if err == nil {
-		t.Fatal("an empty environment must fail")
-	}
-	for name := range good() {
-		if !strings.Contains(err.Error(), name) {
-			t.Errorf("%s is not reported", name)
+	for program, l := range loaders {
+		_, err := l.load(nil)
+		if err == nil {
+			t.Fatalf("%s: an empty environment must fail", program)
+		}
+		for name := range l.good() {
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("%s: %s is not reported", program, name)
+			}
 		}
 	}
 }
 
 func TestNoSecretEverPrints(t *testing.T) {
-	c, err := Load(environ(good()))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	data, err := json.Marshal(c)
-	if err != nil {
-		t.Fatalf("Marshal: %v", err)
-	}
-	printed := []string{string(data)}
-	// The verbs are not constants, so vet lets the wrong ones be tried as well.
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
-		printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken))
+	var printed []string
+	for program, l := range loaders {
+		c, err := l.load(environ(l.good()))
+		if err != nil {
+			t.Fatalf("%s: %v", program, err)
+		}
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		printed = append(printed, string(data))
+		// The verbs are not constants, so vet lets the wrong ones be tried as well.
+		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+			printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken))
+		}
 	}
 	if slices.ContainsFunc(printed, func(s string) bool {
 		return strings.Contains(s, fakeWords) || strings.Contains(s, fmt.Sprintf("%x", fakeWords))

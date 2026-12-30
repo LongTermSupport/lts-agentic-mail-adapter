@@ -15,7 +15,24 @@ import (
 
 const word = "not a real one"
 
-// hostEnv is a whole host configuration whose mail server is a closed port on loopback.
+// fetchEnv is fetch's whole configuration; its mail server is a closed port on loopback.
+func fetchEnv(t *testing.T) []string {
+	t.Helper()
+	return prefixed(
+		"IMAP_HOST=127.0.0.1", "IMAP_PORT=1", "IMAP_TLS_NAME=mail.example.org",
+		"IMAP_USER=team@example.org", "IMAP_PASSWORD="+word, "IMAP_MAILBOX=INBOX",
+		"MAX_MESSAGE_BYTES=1000", "QUEUE_FILE="+filepath.Join(t.TempDir(), "queue.json"), "QUEUE_MAX=5",
+	)
+}
+
+func prefixed(settings ...string) (environ []string) {
+	for _, setting := range settings {
+		environ = append(environ, "MAIL_ADAPTER_"+setting)
+	}
+	return environ
+}
+
+// hostEnv is serve's whole configuration: it names no mailbox and holds no password.
 func hostEnv(t *testing.T) (environ []string, socket string) {
 	t.Helper()
 	// A socket address holds little more than a hundred bytes.
@@ -29,18 +46,12 @@ func hostEnv(t *testing.T) (environ []string, socket string) {
 		}
 	})
 	socket = filepath.Join(directory, "a.sock")
-	for _, setting := range []string{
-		"IMAP_HOST=127.0.0.1", "IMAP_PORT=1", "IMAP_TLS_NAME=mail.example.org",
-		"IMAP_USER=team@example.org", "IMAP_PASSWORD=" + word, "IMAP_MAILBOX=INBOX",
-		"INBOX_ID=team", "MAX_MESSAGE_BYTES=1000",
-		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=4", "BUDGET_RESERVE=0",
-		"BUDGET_STATE_FILE=" + filepath.Join(directory, "budget.json"),
-		"QUEUE_FILE=" + filepath.Join(directory, "queue.json"),
-		"QUEUE_MAX=5", "SOCKET=" + socket, "READER_TOKEN=" + word,
-	} {
-		environ = append(environ, "MAIL_ADAPTER_"+setting)
-	}
-	return environ, socket
+	return prefixed(
+		"INBOX_ID=team", "BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=4", "BUDGET_RESERVE=0",
+		"BUDGET_STATE_FILE="+filepath.Join(directory, "budget.json"),
+		"QUEUE_FILE="+filepath.Join(directory, "queue.json"),
+		"QUEUE_MAX=5", "SOCKET="+socket, "READER_TOKEN="+word,
+	), socket
 }
 
 func TestServeListensOnTheSocketUntilStopped(t *testing.T) {
@@ -136,8 +147,7 @@ func TestServeWillNotReplaceAFileThatIsNoSocket(t *testing.T) {
 }
 
 func TestFetchThatCannotReachTheServerSaysSoWithoutTheWords(t *testing.T) {
-	environ, _ := hostEnv(t)
-	code, out, errs := exec(t, []string{"fetch"}, environ, "")
+	code, out, errs := exec(t, []string{"fetch"}, fetchEnv(t), "")
 	if code != 1 || out != "" || !strings.Contains(errs, "fetch: connect") || strings.Contains(errs, word) {
 		t.Fatalf("code %d, out %q, errs %q", code, out, errs)
 	}
