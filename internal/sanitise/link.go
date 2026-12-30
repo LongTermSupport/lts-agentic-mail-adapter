@@ -181,6 +181,27 @@ func swapAt(s, low string, i int) (textSwap, bool) {
 	return textSwap{}, false
 }
 
+// HasLink says s holds something a chat client could show as a link or an image: any URL or
+// markdown form defangText rewrites, a mailto address or a bare www. host. It is for text that
+// comes back from a model, which is refused rather than rewritten.
+func HasLink(s string) bool {
+	low := asciiLower(s)
+	for i := range len(s) {
+		if _, ok := swapAt(s, low, i); ok {
+			return true
+		}
+		if i > 0 && isAlnum(s[i-1]) {
+			continue
+		}
+		for _, prefix := range []string{"mailto:", "www."} {
+			if rest, found := strings.CutPrefix(low[i:], prefix); found && rest != "" && isAlnum(rest[0]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // defangText makes the bare http, https, ftp, data, javascript, vbscript, file and blob URLs
 // of running text inert the same way, and breaks the markdown image and link syntax so a renderer that did parse the
 // text would find no link.

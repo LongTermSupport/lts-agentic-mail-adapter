@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/sanitise"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/textcheck"
 )
 
@@ -21,7 +22,7 @@ import (
 // separator other than U+0020, private-use or unassigned character, variation
 // selector, invisible filler or replacement character (the one predicate in
 // internal/textcheck, shared with the sanitiser), and is not blank; text is
-// never normalised or trimmed.
+// never normalised or trimmed. No summary or fact value holds a link (review L1).
 const (
 	// MaxRawBytes is the largest answer examined; bigger is refused unparsed.
 	MaxRawBytes = 8 * 1024
@@ -271,6 +272,9 @@ func checkText(what, s string, minRunes, maxRunes int) error {
 	}
 	if textcheck.HasHidden(s) {
 		return refuse("%s holds a forbidden character", what)
+	}
+	if sanitise.HasLink(s) {
+		return refuse("%s holds a link", what)
 	}
 	if strings.TrimSpace(s) == "" || !textcheck.HasBase(s) {
 		return refuse("%s is blank", what)
