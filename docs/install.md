@@ -1,0 +1,195 @@
+# Installing the inbound adapter on a host
+
+The adapter is one binary. On the host it runs as three units: `serve` (the service the reader
+calls, on a Unix socket), `fetch` (mail into the queue, on a timer) and `post` (answers into the
+mail-in room, on a timer). The reader seat runs `reader-mcp` and reaches `serve` through the
+socket. Nothing here sends mail.
+
+## What the operator supplies
+
+| Item | Where it goes |
+|---|---|
+| IMAP host name, user and password of the team's mailbox (implicit TLS) | `fetch.env` |
+| The bus bundle of the **mail-in** account, as the bus issues it | `/etc/mail-adapter/mail-in.json` |
+
+Everything else has a value below.
+
+## Binary
+
+There is no release yet: build from the commit to be installed, with the Go version `go.mod`
+names.
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" -o mail-adapter ./cmd/mail-adapter
+install -m 0755 mail-adapter /usr/local/bin/mail-adapter
+```
+
+## User and files
+
+```sh
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mail-adapter
+install -d -m 0755 /etc/mail-adapter
+install -m 0600 -o mail-adapter -g mail-adapter mail-in.json /etc/mail-adapter/mail-in.json
+```
+
+The three units run as the one user `mail-adapter`, because the queue is readable by its owner
+only. So the split between them is one of settings, not of rights: `fetch`, which reads hostile
+mail, could read the bus bundle.
+
+`post` takes the bundle only as a regular file (no link), owned by its own user, with no right
+for group or others. It refuses a bundle whose account is not the mail-in one.
+
+## Environment files
+
+Each in `/etc/mail-adapter/`, owned by root, mode 0600. Each program refuses to start when it
+is given a `MAIL_ADAPTER_` variable that is another's, or one is missing. systemd reads these
+files: put a value holding spaces, quotes or backslashes in single quotes.
+
+`serve.env` (make the token with `openssl rand -hex 32`; the reader seat gets the same one):
+
+```sh
+MAIL_ADAPTER_INBOX_ID=team
+MAIL_ADAPTER_BUDGET_PER_DAY=40
+MAIL_ADAPTER_BUDGET_PER_INBOX_PER_DAY=30
+MAIL_ADAPTER_BUDGET_RESERVE=5
+MAIL_ADAPTER_BUDGET_STATE_FILE=/var/lib/mail-adapter/budget.json
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+MAIL_ADAPTER_QUEUE_MAX=100
+MAIL_ADAPTER_SOCKET=/run/mail-adapter/service.sock
+MAIL_ADAPTER_READER_TOKEN=
+```
+
+`fetch.env` (the host name and the name its certificate carries are usually the same):
+
+```sh
+MAIL_ADAPTER_IMAP_HOST=
+MAIL_ADAPTER_IMAP_PORT=993
+MAIL_ADAPTER_IMAP_TLS_NAME=
+MAIL_ADAPTER_IMAP_USER=
+MAIL_ADAPTER_IMAP_PASSWORD=
+MAIL_ADAPTER_IMAP_MAILBOX=INBOX
+MAIL_ADAPTER_MAX_MESSAGE_BYTES=10485760
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+MAIL_ADAPTER_QUEUE_MAX=100
+```
+
+`post.env`:
+
+```sh
+MAIL_ADAPTER_BUS_BUNDLE_FILE=/etc/mail-adapter/mail-in.json
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+```
+
+## Units
+
+`/etc/systemd/system/mail-adapter-serve.service`:
+
+```ini
+[Unit]
+Description=Mail adapter: the reader's service
+
+[Service]
+User=mail-adapter
+Group=mail-adapter
+EnvironmentFile=/etc/mail-adapter/serve.env
+ExecStart=/usr/local/bin/mail-adapter serve
+Restart=on-failure
+StateDirectory=mail-adapter
+StateDirectoryMode=0700
+RuntimeDirectory=mail-adapter
+RuntimeDirectoryMode=0750
+# The reader seat's container mounts the directory, so it outlives a restart.
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`/etc/systemd/system/mail-adapter-fetch.service`:
+
+```ini
+[Unit]
+Description=Mail adapter: one pass over the mailbox
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mail-adapter
+Group=mail-adapter
+EnvironmentFile=/etc/mail-adapter/fetch.env
+ExecStart=/usr/local/bin/mail-adapter fetch
+TimeoutStartSec=15min
+StateDirectory=mail-adapter
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+```
+
+`/etc/systemd/system/mail-adapter-post.service` is the same with these lines changed:
+
+```ini
+Description=Mail adapter: post the waiting answers
+EnvironmentFile=/etc/mail-adapter/post.env
+ExecStart=/usr/local/bin/mail-adapter post
+```
+
+`/etc/systemd/system/mail-adapter-fetch.timer`, and `mail-adapter-post.timer` alike:
+
+```ini
+[Unit]
+Description=Mail adapter: fetch every five minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+systemctl daemon-reload
+systemctl enable --now mail-adapter-serve.service mail-adapter-fetch.timer mail-adapter-post.timer
+```
+
+**Before the first pass:** `fetch` starts at the oldest mail in the mailbox. Move away whatever
+the reader should not read.
+
+## The reader seat
+
+It needs the binary, `/run/mail-adapter/` mounted, its user in the group `mail-adapter` (the
+socket is mode 0660; the group gives no other access, the files being owner-only), and two
+variables, no others of the adapter's:
+
+```sh
+MAIL_ADAPTER_SOCKET=/run/mail-adapter/service.sock
+MAIL_ADAPTER_READER_TOKEN=
+```
+
+Its MCP server is `mail-adapter reader-mcp`. The seat must have **no shell and no file tool**:
+that alone keeps the token from the model. It needs no route to the mailbox or the bus.
+
+## Checks
+
+```sh
+mail-adapter version
+# 401: the service listens and refuses a call with no token. Do not call it with the token to
+# test: that hands out a mail and spends budget.
+curl -s -o /dev/null -w '%{http_code}\n' --unix-socket /run/mail-adapter/service.sock http://adapter/v1/next
+systemctl start mail-adapter-fetch.service && journalctl -u mail-adapter-fetch -n 5
+systemctl start mail-adapter-post.service && journalctl -u mail-adapter-post -n 5
+```
+
+`fetch` writes `queued N, skipped M [ids], full false`. A skipped mail is not read again: look
+it up in the mailbox by the number after the dash (its UID). `post` writes `posted N`.
+
+Messages from `serve` to act on: `answer list is full` (`post` is not running), `budget spent`
+(mail waits until the next day, UTC) and `given up: never answered`.
