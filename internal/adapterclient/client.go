@@ -1,8 +1,9 @@
 // Package adapterclient is the reader's side of the adapter service: it fetches the one
 // waiting mail and returns the checked answer. The reader holds no mailbox credential.
 //
-// The service is two calls, both with a bearer token: GET /v1/next gives 204 or
-// {"id", "mail"}; POST /v1/answer takes the id with the answer and gives 204.
+// The service listens on a Unix socket, never on the network. It is two calls, both with
+// a bearer token: GET /v1/next gives 204 or {"id", "mail"}; POST /v1/answer takes the id
+// with the answer and gives 204.
 package adapterclient
 
 import (
@@ -14,7 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
+	"path/filepath"
 	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/proxy"
@@ -26,56 +27,52 @@ const (
 	maxReplyBytes = 1 << 20
 	// timeout bounds one call.
 	timeout = 30 * time.Second
+	// base is the URL the requests name; the socket alone says where they go.
+	base = "http://adapter/"
 )
 
 // Errors returned by this package; match with errors.Is.
 var (
-	ErrAddress = errors.New("adapterclient: the service address is not usable")
+	ErrAddress = errors.New("adapterclient: the service socket path is not usable")
 	ErrService = errors.New("adapterclient: the service did not do it")
 	ErrNoMail  = errors.New("adapterclient: no mail was fetched to answer about")
 )
 
 // Client talks to one adapter service. It is not safe for concurrent use.
 type Client struct {
-	base      *url.URL
 	authorize func(*http.Request)
 	http      *http.Client
 	id        string
 }
 
-// New returns a client for the service at base: https, or http on loopback only.
-func New(base, token string) (*Client, error) {
-	// The parse error would repeat the address, so it is not passed on.
-	u, err := url.Parse(base)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+// New returns a client for the service listening on the socket.
+func New(socket, token string) (*Client, error) {
+	if !filepath.IsAbs(socket) {
 		return nil, ErrAddress
-	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
-		return nil, fmt.Errorf("%w: it must be https", ErrAddress)
 	}
 	if token == "" {
 		return nil, errors.New("adapterclient: no token")
 	}
+	dialer := &net.Dialer{}
 	return &Client{
-		base:      u,
 		authorize: func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) },
 		// A redirect is returned as it is, so the token goes nowhere else.
 		http: &http.Client{
 			Timeout:       timeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return dialer.DialContext(ctx, "unix", socket)
+				},
+			},
 		},
 	}, nil
-}
-
-func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // call makes one request and returns the status and the bounded reply. No error holds
 // anything the service sent.
 func (c *Client) call(ctx context.Context, method, path string, body []byte) (status int, reply []byte, err error) {
-	request, err := http.NewRequestWithContext(ctx, method, c.base.JoinPath(path).String(), bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, fmt.Errorf("%w: %w", ErrService, err)
 	}

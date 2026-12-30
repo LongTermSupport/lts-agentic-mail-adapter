@@ -22,8 +22,14 @@ var ErrConfig = errors.New("config: the configuration is not usable")
 // prefix marks the variables that are this program's.
 const prefix = "MAIL_ADAPTER_"
 
-// maxMessageCeiling is the largest message size that may be configured.
-const maxMessageCeiling = 32 << 20
+const (
+	// maxMessageCeiling is the largest message size that may be configured.
+	maxMessageCeiling = 32 << 20
+	// maxSocketPath is the longest path a Unix socket address holds.
+	maxSocketPath = 107
+	// maxQueueCeiling is the most mails that may be configured to wait.
+	maxQueueCeiling = 10000
+)
 
 // Secret is a value that cannot be printed or marshalled: it is held in a closure, so
 // no fmt verb or encoder reaches it.
@@ -42,9 +48,11 @@ func (s Secret) Reveal() string {
 	return s.reveal()
 }
 
-// Config is the inbound adapter's configuration.
+// Config is the configuration of the adapter's host service and its fetch program.
 type Config struct {
-	IMAPAddress     string
+	IMAPHost        string
+	IMAPPort        int
+	IMAPTLSName     string
 	IMAPUser        string
 	IMAPPassword    Secret
 	IMAPMailbox     string
@@ -52,6 +60,10 @@ type Config struct {
 	MaxMessageBytes int
 	Budget          budget.Limits
 	BudgetStateFile string
+	QueueFile       string
+	QueueMax        int
+	Socket          string
+	ReaderToken     Secret
 }
 
 // Load reads the configuration from environment entries of the form NAME=value, as
@@ -60,14 +72,20 @@ func Load(environ []string) (Config, error) {
 	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
 	r.collect(environ)
 	c := Config{
-		IMAPAddress:     r.address("IMAP_ADDRESS"),
+		IMAPHost:        r.host("IMAP_HOST"),
+		IMAPPort:        r.within("IMAP_PORT", 65535),
+		IMAPTLSName:     r.host("IMAP_TLS_NAME"),
 		IMAPUser:        r.printable("IMAP_USER"),
 		IMAPPassword:    secret(r.printable("IMAP_PASSWORD")),
 		IMAPMailbox:     r.printable("IMAP_MAILBOX"),
 		InboxID:         r.inboxID("INBOX_ID"),
-		MaxMessageBytes: r.messageBytes("MAX_MESSAGE_BYTES"),
+		MaxMessageBytes: r.within("MAX_MESSAGE_BYTES", maxMessageCeiling),
 		Budget:          r.limits(),
 		BudgetStateFile: r.absolutePath("BUDGET_STATE_FILE"),
+		QueueFile:       r.absolutePath("QUEUE_FILE"),
+		QueueMax:        r.within("QUEUE_MAX", maxQueueCeiling),
+		Socket:          r.socket("SOCKET"),
+		ReaderToken:     secret(r.printable("READER_TOKEN")),
 	}
 	r.refuseUnread()
 	if len(r.problems) > 0 {
@@ -76,11 +94,11 @@ func Load(environ []string) (Config, error) {
 	return c, nil
 }
 
-// Reader is the configuration of the reader seat's server: where the adapter service
-// is and the token it wants. It takes no mailbox setting.
+// Reader is the configuration of the reader seat's server: the adapter service's socket
+// and the token it wants. It takes no mailbox setting.
 type Reader struct {
-	URL   string
-	Token Secret
+	Socket string
+	Token  Secret
 }
 
 // LoadReader is Load for the reader seat. Any other MAIL_ADAPTER_ variable is refused,
@@ -88,7 +106,7 @@ type Reader struct {
 func LoadReader(environ []string) (Reader, error) {
 	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
 	r.collect(environ)
-	c := Reader{URL: r.printable("URL"), Token: secret(r.printable("READER_TOKEN"))}
+	c := Reader{Socket: r.socket("SOCKET"), Token: secret(r.printable("READER_TOKEN"))}
 	r.refuseUnread()
 	if len(r.problems) > 0 {
 		return Reader{}, errors.Join(r.problems...)
@@ -154,15 +172,11 @@ func (r *reader) printable(name string) string {
 	return value
 }
 
-func (r *reader) address(name string) string {
-	value, ok := r.text(name)
-	if !ok {
-		return ""
-	}
-	// The parse error would repeat the value, so it is not passed on.
-	host, port, err := net.SplitHostPort(value)
-	if n, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil || n == 0 || host == "" {
-		r.fail(name, "is not host:port")
+// host is a host name or an IP address, without a port.
+func (r *reader) host(name string) string {
+	value := r.printable(name)
+	if strings.ContainsAny(value, " /") || (strings.Contains(value, ":") && net.ParseIP(value) == nil) {
+		r.fail(name, "is not a host name or address")
 	}
 	return value
 }
@@ -188,10 +202,11 @@ func (r *reader) number(name string) (int, bool) {
 	return n, true
 }
 
-func (r *reader) messageBytes(name string) int {
+// within is a whole number from 1 to ceiling.
+func (r *reader) within(name string, ceiling int) int {
 	n, ok := r.number(name)
-	if ok && (n <= 0 || n > maxMessageCeiling) {
-		r.fail(name, fmt.Sprintf("is outside 1..%d", maxMessageCeiling))
+	if ok && (n <= 0 || n > ceiling) {
+		r.fail(name, fmt.Sprintf("is outside 1..%d", ceiling))
 	}
 	return n
 }
@@ -218,6 +233,14 @@ func (r *reader) absolutePath(name string) string {
 	value, ok := r.text(name)
 	if ok && !filepath.IsAbs(value) {
 		r.fail(name, "is not an absolute path")
+	}
+	return value
+}
+
+func (r *reader) socket(name string) string {
+	value := r.absolutePath(name)
+	if len(value) > maxSocketPath {
+		r.fail(name, "is too long for a socket")
 	}
 	return value
 }

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -35,29 +38,49 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// socketPath is short: a socket address holds little more than a hundred bytes.
+func socketPath(t *testing.T) string {
+	t.Helper()
+	directory, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(directory); err != nil {
+			t.Errorf("RemoveAll: %v", err)
+		}
+	})
+	return filepath.Join(directory, "a.sock")
+}
+
 func against(t *testing.T, s *service) *Client {
 	t.Helper()
-	server := httptest.NewServer(s)
+	path := socketPath(t)
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	server := httptest.NewUnstartedServer(s)
+	if err := server.Listener.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	server.Listener = listener
+	server.Start()
 	t.Cleanup(server.Close)
-	c, err := New(server.URL, token)
+	c, err := New(path, token)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return c
 }
 
-func TestNewTakesOnlyHTTPSOrLoopback(t *testing.T) {
-	for _, good := range []string{"https://adapter.example.org:8443", "http://127.0.0.1:8080", "http://[::1]:8080", "http://localhost"} {
-		if _, err := New(good, token); err != nil {
-			t.Errorf("%s: %v", good, err)
-		}
-	}
-	for _, bad := range []string{"", "adapter.example.org", "http://adapter.example.org", "ftp://127.0.0.1", "https://", "https://someone@adapter.example.org", "https://adapter.example.org?x=1", "://"} {
+func TestNewTakesOnlyAnAbsoluteSocketPath(t *testing.T) {
+	for _, bad := range []string{"", "a.sock", "http://127.0.0.1:8080"} {
 		if _, err := New(bad, token); !errors.Is(err, ErrAddress) {
 			t.Errorf("%q: got %v", bad, err)
 		}
 	}
-	if _, err := New("https://adapter.example.org", ""); err == nil {
+	if _, err := New("/run/adapter/a.sock", ""); err == nil {
 		t.Error("an empty token must be an error")
 	}
 }
@@ -127,7 +150,7 @@ func TestAnswerNeedsAMailAndAnAcceptingService(t *testing.T) {
 }
 
 func TestAnUnreachableServiceIsAnError(t *testing.T) {
-	c, err := New("http://127.0.0.1:1", token)
+	c, err := New(socketPath(t), token)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

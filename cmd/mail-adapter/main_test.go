@@ -10,7 +10,7 @@ import (
 const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}` + "\n"
 
 func env() []string {
-	return []string{"MAIL_ADAPTER_URL=http://127.0.0.1:1", "MAIL_ADAPTER_READER_TOKEN=not a real one"}
+	return []string{"MAIL_ADAPTER_SOCKET=/run/adapter/none.sock", "MAIL_ADAPTER_READER_TOKEN=not a real one"}
 }
 
 func exec(t *testing.T, args, environ []string, in string) (code int, stdout, stderr string) {
@@ -40,7 +40,7 @@ func TestABadConfigurationStopsTheStartWithoutItsValues(t *testing.T) {
 	for name, environ := range map[string][]string{
 		"nothing":                 nil,
 		"a mailbox setting":       append(env(), "MAIL_ADAPTER_IMAP_USER=zzvalue"),
-		"an address in the clear": {"MAIL_ADAPTER_URL=http://zzvalue.example.org", "MAIL_ADAPTER_READER_TOKEN=x"},
+		"a relative socket path":  {"MAIL_ADAPTER_SOCKET=zzvalue.sock", "MAIL_ADAPTER_READER_TOKEN=x"},
 	} {
 		code, out, errs := exec(t, []string{"reader-mcp"}, environ, list)
 		if code != 1 || out != "" || errs == "" || strings.Contains(errs, "zzvalue") {
