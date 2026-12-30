@@ -9,12 +9,12 @@ import (
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/sanitise"
 )
 
-// mime builds a message from lines, with the CRLF endings mail uses.
-func mime(lines ...string) []byte { return []byte(strings.Join(lines, "\r\n") + "\r\n") }
+// crlf builds a message from lines, with the line endings mail uses.
+func crlf(lines ...string) []byte { return []byte(strings.Join(lines, "\r\n") + "\r\n") }
 
 func parsed(t *testing.T, lines ...string) sanitise.Message {
 	t.Helper()
-	m, err := Parse(mime(lines...))
+	m, err := Parse(crlf(lines...))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -127,14 +127,14 @@ func TestRefusals(t *testing.T) {
 		"too many parts":      {wide, ErrTooComplex},
 	}
 	for name, c := range cases {
-		if _, err := Parse(mime(c.lines...)); !errors.Is(err, c.want) {
+		if _, err := Parse(crlf(c.lines...)); !errors.Is(err, c.want) {
 			t.Errorf("%s: got %v, want %v", name, err, c.want)
 		}
 	}
 }
 
 func TestAnErrorCarriesNoMailText(t *testing.T) {
-	_, err := Parse(mime("secretword without a colon"))
+	_, err := Parse(crlf("secretword without a colon"))
 	if err == nil || strings.Contains(err.Error(), "secretword") {
 		t.Fatalf("got %v", err)
 	}
