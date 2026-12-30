@@ -6,7 +6,7 @@ yet, so nothing on this path can send mail.
 | Finding | What was done |
 |---|---|
 | H1: any human message naming the draft's hash counted as approval, a refusal included | Fixed: the whole text must be `approve <hash>`; the verifier reads mail-out only |
-| H2: a second approval could send twice (clock drift, or while the first submission ran) | Fixed: no retry while one runs; an approval must be later than the attempt's end by more than the drift |
+| H2: a second approval could send twice (clock drift, or while the first submission ran) | Fixed: no retry while one runs; an approval must be later than the attempt's end by more than the drift. Open: after a crash mid-submission no end is on disk, so the attempt's start counts |
 | M1: an encoded-word subject reads differently to the recipient | Fixed: refused |
 | M2: crafted HTML stalls the sanitiser | Fixed |
 | M3: no limit on sends without a human | Partly fixed: a daily limit per mailbox, past which a human approves. Open: the contract's rate limit per pattern |
