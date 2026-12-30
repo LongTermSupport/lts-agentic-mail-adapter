@@ -9,8 +9,8 @@ deploy time.
 Status: planning. The plan is [CLAUDE/Plan/00001-mail-adapter/PLAN.md](CLAUDE/Plan/00001-mail-adapter/PLAN.md);
 only the repository setup is built.
 
-CI status: the Denylist check of the public-safety workflow is red until the owner sets the
-`PRIVATE_TERMS` repository secret (a run without it fails by design, and the check is not weakened);
-`main` is not protected yet, which is also the owner's.
+CI status: until the owner sets the `PRIVATE_TERMS` repository secret, the Denylist check of the
+public-safety workflow warns and passes without scanning for private names; `main` is not protected
+yet, which is also the owner's.
 
 Licence: MIT.
