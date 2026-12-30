@@ -25,21 +25,19 @@ const prefix = "MAIL_ADAPTER_"
 // maxMessageCeiling is the largest message size that may be configured.
 const maxMessageCeiling = 32 << 20
 
-const redacted = "[redacted]"
+// Secret is a value that cannot be printed or marshalled: it is held in a closure, so
+// no fmt verb or encoder reaches it.
+type Secret struct{ reveal func() string }
 
-// Secret is a value that does not print: every fmt verb and JSON give a placeholder.
-type Secret struct{ value string }
+func secret(value string) Secret { return Secret{reveal: func() string { return value }} }
 
-// Reveal returns the value, for the one place that has to send it.
-func (s Secret) Reveal() string { return s.value }
-
-// Format writes the placeholder whatever the verb.
-func (s Secret) Format(f fmt.State, _ rune) {
-	fmt.Fprint(f, redacted)
+// Reveal returns the value, for the one place that has to send it; a zero Secret is empty.
+func (s Secret) Reveal() string {
+	if s.reveal == nil {
+		return ""
+	}
+	return s.reveal()
 }
-
-// MarshalJSON writes the placeholder.
-func (s Secret) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(redacted)), nil }
 
 // Config is the inbound adapter's configuration.
 type Config struct {
@@ -61,7 +59,7 @@ func Load(environ []string) (Config, error) {
 	c := Config{
 		IMAPAddress:     r.address("IMAP_ADDRESS"),
 		IMAPUser:        r.printable("IMAP_USER"),
-		IMAPPassword:    Secret{value: r.printable("IMAP_PASSWORD")},
+		IMAPPassword:    secret(r.printable("IMAP_PASSWORD")),
 		IMAPMailbox:     r.printable("IMAP_MAILBOX"),
 		InboxID:         r.inboxID("INBOX_ID"),
 		MaxMessageBytes: r.messageBytes("MAX_MESSAGE_BYTES"),
