@@ -31,8 +31,7 @@ from the caller (a forced command that ignores `SSH_ORIGINAL_COMMAND`).
 
 This keeps the IMAP port closed to every other machine: the command connects from the server itself.
 The password is a file only the command's user can read, passed to the command on stdin, never on a
-command line. If the mail server can give that user read access to the one mailbox without a password,
-that replaces IMAP and there is no credential at all.
+command line.
 
 Rejected: running the command beside the agent (the password would be on the agent's machine, and the
 IMAP port would have to be opened to it). Held in reserve if SSH cannot reach the server: the command
@@ -56,13 +55,23 @@ Each release and refusal is logged with its time, never with the code or any mai
 this mailbox. The mailbox is for one test account with the least rights that testing needs, and is
 the recovery address of nothing else.
 
+## Where this stands
+
+**On hold: nothing is built until the coordinator says so.** The owner is choosing between this design
+and a machine credential at the web service itself, which needs no mailbox.
+
+Checked by the server's operator:
+
+- There is no SSH route from the agent's session to the mail server. This design needs a new
+  forwarding-only entry point, which is the owner's to approve.
+- The mail is read over IMAP, as the command's own user with a read-only application password, never
+  from the mail store's files.
+
 ## Needed from outside this repository
 
 - A mailbox of its own for the test account.
-- On the mail server: the system user, the credential file (or direct read access), the restricted key,
-  and the installed binary.
-- A network route from the agent's session to the server's SSH port. **Not checked**; without it this
-  design does not work.
+- On the mail server: the system user, the credential file, the restricted key and the installed binary.
+- A forwarding-only SSH entry point the agent's session can reach. It does not exist yet.
 - The mail server's result header, and proof that it strips a forged one from incoming mail.
 - The sender's address, subject and code format, from one real message. **Not checked**; test fixtures
   are written by hand from that description, with no raw mail.
@@ -71,8 +80,8 @@ the recovery address of nothing else.
 
 ### Phase 1: check the ground
 
-- [ ] ⬜ **Task 1.1**: the SSH route, the result header and the password-free read are each confirmed
-  or ruled out by the server's operator
+- [ ] 🔄 **Task 1.1**: the server's operator confirms the result header (the SSH route and the way of
+  reading are answered above; the route waits on the owner)
 - [ ] ⬜ **Task 1.2**: sender address, subject, code format and age limit are written into the
   configuration's description
 
