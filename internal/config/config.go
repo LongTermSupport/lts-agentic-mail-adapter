@@ -48,7 +48,7 @@ func (s Secret) Reveal() string {
 	return s.reveal()
 }
 
-// Config is the configuration of the adapter's two host programs; each fills its own part.
+// Config is the configuration of the adapter's host programs; each fills its own part.
 type Config struct {
 	IMAPHost        string
 	IMAPPort        int
@@ -64,6 +64,9 @@ type Config struct {
 	QueueMax        int
 	Socket          string
 	ReaderToken     Secret
+	BusURL          string
+	BusRoom         string
+	BusToken        Secret
 }
 
 // LoadServe reads the service's configuration from environment entries of the form
@@ -96,6 +99,19 @@ func LoadFetch(environ []string) (Config, error) {
 			MaxMessageBytes: r.within("MAX_MESSAGE_BYTES", maxMessageCeiling),
 			QueueFile:       r.absolutePath("QUEUE_FILE"),
 			QueueMax:        r.within("QUEUE_MAX", maxQueueCeiling),
+		}
+	})
+}
+
+// LoadPost is LoadServe for the program that posts the answers: it alone holds the bus
+// token.
+func LoadPost(environ []string) (Config, error) {
+	return load(environ, func(r *reader) Config {
+		return Config{
+			BusURL:    r.printable("BUS_URL"),
+			BusRoom:   r.printable("BUS_ROOM"),
+			BusToken:  secret(r.printable("BUS_TOKEN")),
+			QueueFile: r.absolutePath("QUEUE_FILE"),
 		}
 	})
 }

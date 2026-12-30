@@ -1,5 +1,5 @@
-// Package mailin passes the reader's checked answers on to the team's mail-in room. It
-// holds only the Room interface: the account that would post does not exist yet.
+// Package mailin passes the reader's checked answers on to the team's mail-in room,
+// through the Room it is given.
 package mailin
 
 import (

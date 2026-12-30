@@ -1,6 +1,7 @@
 // Command mail-adapter is the adapter's program. reader-mcp is the reader seat's MCP
 // server; serve is the host service the reader calls; fetch makes one pass over the
-// mailbox, and is run on a timer beside serve.
+// mailbox and post puts the waiting answers in the bus room, each run on a timer
+// beside serve.
 package main
 
 import (
@@ -18,7 +19,7 @@ import (
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/readermcp"
 )
 
-const usage = "usage: mail-adapter reader-mcp | serve | fetch | version"
+const usage = "usage: mail-adapter reader-mcp | serve | fetch | post | version"
 
 // version is the release's tag, set by the release build.
 var version = "unreleased"
@@ -44,6 +45,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 		err = serve(ctx, environ, func(problem error) { report(stderr, 1, problem) }, func() {})
 	case "fetch":
 		err = fetchMail(ctx, environ, stdout)
+	case "post":
+		err = postAnswers(ctx, environ, stdout)
 	case "version":
 		_, err = fmt.Fprintln(stdout, version)
 	default:

@@ -19,6 +19,8 @@ import (
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/config"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/fetch"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/imapread"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/mailin"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/matrixroom"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/service"
 )
 
@@ -123,6 +125,25 @@ func listen(ctx context.Context, path string) (net.Listener, error) {
 		return nil, errors.Join(fmt.Errorf("socket: %w", err), listener.Close())
 	}
 	return listener, nil
+}
+
+// postAnswers passes the waiting answers on to the room and writes how many went.
+func postAnswers(ctx context.Context, environ []string, stdout io.Writer) error {
+	settings, err := config.LoadPost(environ)
+	if err != nil {
+		return err
+	}
+	room, err := matrixroom.New(settings.BusURL, settings.BusRoom, settings.BusToken.Reveal())
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, passTimeout)
+	defer cancel()
+	posted, passErr := mailin.PassOn(ctx, fetch.FileStore{Path: settings.QueueFile}, room)
+	if _, err := fmt.Fprintf(stdout, "posted %d\n", posted); err != nil {
+		return errors.Join(passErr, fmt.Errorf("post: report: %w", err))
+	}
+	return passErr
 }
 
 // fetchMail makes one pass from the mailbox into the queue and writes its counts.
