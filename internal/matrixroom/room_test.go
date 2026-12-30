@@ -98,7 +98,7 @@ func TestAPasswordLogsInOnceAsTheSeatsDevice(t *testing.T) {
 			t.Fatalf("Post: %v", err)
 		}
 	}
-	login := `POST /_matrix/client/v3/login  {"type":"m.login.password","identifier":{"type":"m.id.user","user":"@reader:example.org"},"password":"` + word + `","device_id":"seat"}`
+	login := `POST /_matrix/client/v3/login  {"device_id":"seat","identifier":{"type":"m.id.user","user":"@reader:example.org"},"password":"` + word + `","type":"m.login.password"}`
 	want := []string{login, sendPath + "given" + sent, sendPath + "given" + sent}
 	if strings.Join(h.requests, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("requests %q", h.requests)
@@ -179,7 +179,7 @@ func TestABundleThatIsNotTheMailRoomAccountsIsRefused(t *testing.T) {
 		"no device":          {"device_id": ""},
 		"plain http abroad":  {"base_url": "http://bus.example.org"},
 		"a path":             {"base_url": "https://bus.example.org/x", "tls_ca": "zz"},
-		"user in the url":    {"base_url": "https://u:p@bus.example.org"},
+		"user in the url":    {"base_url": "https://someone@bus.example.org"},
 		"tls with no anchor": {"base_url": "https://bus.example.org"},
 		"not a certificate":  {"base_url": "https://bus.example.org", "tls_ca": "zz"},
 	} {
@@ -190,11 +190,11 @@ func TestABundleThatIsNotTheMailRoomAccountsIsRefused(t *testing.T) {
 		}
 	}
 	for name, data := range map[string]string{
-		"not json":        "zzvalue",
-		"no credential":   `{"seat":{}}`,
-		"two credentials": `{"seat":{},"token":"a","password":"b"}`,
-		"another key":     `{"seat":{},"zzvalue":"a"}`,
-		"an empty one":    `{"seat":{},"token":""}`,
+		"not json":       "zzvalue",
+		"the seat alone": `{"seat":{}}`,
+		"both at once":   `{"seat":{},"token":"a","password":"b"}`,
+		"another key":    `{"seat":{},"zzvalue":"a"}`,
+		"an empty one":   `{"seat":{},"token":""}`,
 	} {
 		if _, err := Open([]byte(data)); !errors.Is(err, ErrSettings) || strings.Contains(err.Error(), "zzvalue") {
 			t.Errorf("%s: %v", name, err)

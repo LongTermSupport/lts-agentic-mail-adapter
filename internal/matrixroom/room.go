@@ -60,18 +60,6 @@ type seat struct {
 	DeviceID  string `json:"device_id"`
 }
 
-type loginRequest struct {
-	Type       string     `json:"type"`
-	Identifier identifier `json:"identifier"`
-	Password   string     `json:"password"`
-	DeviceID   string     `json:"device_id"`
-}
-
-type identifier struct {
-	Type string `json:"type"`
-	User string `json:"user"`
-}
-
 // Open reads a bundle as the bus issues it: {"seat": {...}} with one of "token" or
 // "password". No error holds anything of it.
 func Open(bundle []byte) (*Room, error) {
@@ -116,9 +104,13 @@ func Open(bundle []byte) (*Room, error) {
 		room.use(token)
 		return room, nil
 	}
-	room.login, err = json.Marshal(loginRequest{
-		Type: "m.login.password", Identifier: identifier{Type: "m.id.user", User: s.UserID},
-		Password: password, DeviceID: s.DeviceID,
+	// The one place the password is written out: the login, which goes over TLS or to this
+	// host, and is kept nowhere else.
+	room.login, err = json.Marshal(map[string]any{
+		"type":       "m.login.password",
+		"identifier": map[string]string{"type": "m.id.user", "user": s.UserID},
+		"password":   password,
+		"device_id":  s.DeviceID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: the login cannot be written", ErrSettings)
