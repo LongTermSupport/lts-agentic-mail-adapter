@@ -2,7 +2,8 @@ name: Release
 
 # A version tag on a commit of main publishes the program: one static binary per
 # architecture and SHA256SUMS, which an installer checks the download against.
-# The same tag runs the full suite in ci.yml.
+# Nothing is published unless ci.yml's full run of main passed on the tagged commit; a tag
+# pushed before that run ends fails here, and the job is run again afterwards.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -20,6 +21,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +31,14 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Refuse a commit whose run of main did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          passed="$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          [ "$passed" -gt 0 ]
       - name: Build
         env:
           CGO_ENABLED: "0"
