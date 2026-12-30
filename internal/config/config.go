@@ -31,6 +31,9 @@ type Secret struct{ reveal func() string }
 
 func secret(value string) Secret { return Secret{reveal: func() string { return value }} }
 
+// String is the placeholder printed in the value's stead.
+func (Secret) String() string { return "[redacted]" }
+
 // Reveal returns the value, for the one place that has to send it; a zero Secret is empty.
 func (s Secret) Reveal() string {
 	if s.reveal == nil {
