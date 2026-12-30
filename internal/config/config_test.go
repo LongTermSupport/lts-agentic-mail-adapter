@@ -126,7 +126,11 @@ func TestThePasswordNeverPrints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	printed := []string{string(data), fmt.Sprintf("%v %+v %#v %s", c, c, c, c.IMAPPassword), fmt.Sprintf("%q %x %d", c.IMAPPassword, c.IMAPPassword, c.IMAPPassword)}
+	printed := []string{string(data)}
+	// The verbs are not constants, so vet lets the wrong ones be tried as well.
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+		printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword))
+	}
 	if slices.ContainsFunc(printed, func(s string) bool {
 		return strings.Contains(s, fakeWords) || strings.Contains(s, fmt.Sprintf("%x", fakeWords))
 	}) {
