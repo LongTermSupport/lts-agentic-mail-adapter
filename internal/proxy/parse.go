@@ -87,7 +87,7 @@ type Result struct {
 // Check holds a Result that Parse did not just make, one read back from a file another
 // program writes, to the same limits.
 func (r Result) Check() error {
-	if err := checkText("summary", r.Summary, 1, MaxSummaryRunes); err != nil {
+	if err := checkText("summary", r.Summary, MaxSummaryRunes); err != nil {
 		return err
 	}
 	if !kinds[r.Kind] || (r.SuggestedAction != "" && !actions[r.SuggestedAction]) {
@@ -102,7 +102,7 @@ func (r Result) Check() error {
 			return refuse("a repeated fact key")
 		}
 		keys[f.Key] = true
-		if err := errors.Join(checkKey(f.Key), checkText("fact value", f.Value, 1, MaxValueRunes)); err != nil {
+		if err := errors.Join(checkKey(f.Key), checkText("fact value", f.Value, MaxValueRunes)); err != nil {
 			return err
 		}
 	}
@@ -164,7 +164,7 @@ func (r *Result) fill(summary, kind, action *string) error {
 	if summary == nil || kind == nil || r.Facts == nil {
 		return refuse("a required field is missing")
 	}
-	if err := checkText("summary", *summary, 1, MaxSummaryRunes); err != nil {
+	if err := checkText("summary", *summary, MaxSummaryRunes); err != nil {
 		return err
 	}
 	if !kinds[*kind] {
@@ -272,7 +272,7 @@ func readFact(dec *json.Decoder) (Fact, error) {
 	if err := checkKey(*key); err != nil {
 		return Fact{}, err
 	}
-	if err := checkText("fact value", *value, 1, MaxValueRunes); err != nil {
+	if err := checkText("fact value", *value, MaxValueRunes); err != nil {
 		return Fact{}, err
 	}
 	return Fact{Key: *key, Value: *value}, nil
@@ -291,9 +291,10 @@ func checkKey(k string) error {
 	return nil
 }
 
-func checkText(what, s string, minRunes, maxRunes int) error {
+// checkText holds s, which must not be empty, to maxRunes and the character rules.
+func checkText(what, s string, maxRunes int) error {
 	n := utf8.RuneCountInString(s)
-	if n < minRunes || n > maxRunes {
+	if n < 1 || n > maxRunes {
 		return refuse("%s length is out of bounds", what)
 	}
 	if textcheck.HasHidden(s) {

@@ -228,5 +228,6 @@ Messages from `serve` to act on: `answer list is full` (`post` is not running), 
 
 `fetch: the mailbox was replaced` means the server renumbered the mail, and every pass stops
 until the queue is started afresh. Stop the two timers and the three services, delete
-`/var/lib/mail-adapter-queue/queue.json`, and start them. Queued mail, unposted answers and
-whatever arrived since the last pass are not read: the first pass notes the newest mail again.
+`/var/lib/mail-adapter-queue/queue.json`, and start them. Queued mail and unposted answers
+are lost, and mail that arrived since the last pass is not read: the first pass notes the
+newest mail again.
