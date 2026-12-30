@@ -60,10 +60,10 @@ func (d *Decider) Process(ctx context.Context, enabled bool, s Sender, in Inboun
 	case err != nil:
 		return refuse(res, ReasonLedger), fmt.Errorf("outbound: request %s was not sent: %w", in.RequestID, err)
 	}
-	defer func() { d.Ledger.Ended(in.RequestID, d.Now()) }()
 	if err := s.Send(ctx, res.Message); err != nil {
 		res.Status, res.Reason = StatusOutcomeUnknown, ReasonSubmission
-		return res, fmt.Errorf("outbound: the submission of request %s ended with no known outcome: %w", in.RequestID, err)
+		unknown := fmt.Errorf("outbound: the submission of request %s ended with no known outcome: %w", in.RequestID, err)
+		return res, errors.Join(unknown, d.Ledger.Ended(in.RequestID, d.Now()))
 	}
 	if err := d.Ledger.Sent(in.RequestID); err != nil {
 		return res, fmt.Errorf("outbound: request %s was sent and its outcome was not recorded: %w", in.RequestID, err)

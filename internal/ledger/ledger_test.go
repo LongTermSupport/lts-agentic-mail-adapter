@@ -94,14 +94,20 @@ func TestAnAttemptWithNoOutcomeNeedsAnApprovalGivenAfterIt(t *testing.T) {
 }
 
 func TestAnAttemptIsNotRepeatedWhileItRunsOrWithinTheClockDrift(t *testing.T) {
-	l := open(t, filepath.Join(t.TempDir(), "ledger"))
-	defer closeIt(t, l)
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := open(t, path)
 	begin(t, l, approved("$r", "$a1", t0))
 	again := Attempt{RequestID: "$r", ApprovalID: "$a2", ApprovedAt: t0.Add(time.Hour), Hash: "h", At: t0.Add(time.Hour), Drift: time.Minute}
 	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
 		t.Errorf("while the first attempt runs: %v", err)
 	}
-	l.Ended("$r", t0.Add(2*time.Hour))
+	if err := l.Ended("$r", t0.Add(2*time.Hour)); err != nil {
+		t.Fatalf("Ended: %v", err)
+	}
+	// When it ended is on disk: a restart does not move it back to when it began.
+	closeIt(t, l)
+	l = open(t, path)
+	defer closeIt(t, l)
 	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
 		t.Errorf("an approval given before the attempt ended: %v", err)
 	}

@@ -60,6 +60,7 @@ const (
 	version     = 1
 	kindAttempt = "attempt"
 	kindSent    = "sent"
+	kindEnded   = "ended"
 )
 
 type record struct {
@@ -171,7 +172,10 @@ func (l *Ledger) check(r record) error {
 	switch r.Kind {
 	case kindAttempt:
 		return l.checkAttempt(r)
-	case kindSent:
+	case kindSent, kindEnded:
+		if r.Kind == kindEnded && r.At.IsZero() {
+			return errors.New("ledger: the end of an attempt needs a time")
+		}
 		if _, tried := l.requests[r.Request]; !tried {
 			return errors.New("ledger: the request was never attempted")
 		}
@@ -208,9 +212,14 @@ func (l *Ledger) checkAttempt(r record) error {
 
 func (l *Ledger) apply(r record) {
 	s := l.requests[r.Request]
-	if r.Kind == kindSent {
+	switch r.Kind {
+	case kindSent:
 		s.sent = true
-	} else {
+		delete(l.running, r.Request)
+	case kindEnded:
+		s.last = r.At
+		delete(l.running, r.Request)
+	default:
 		s.last = r.At
 		if r.Approval != "" {
 			l.used[r.Approval] = true
@@ -257,11 +266,15 @@ func (l *Ledger) writeHeld(r record) error {
 // It refuses a request already sent (ErrSent), an approval already used, for any request
 // (ErrApprovalUsed), a request whose earlier attempt has no outcome unless that attempt has
 // ended and the approval was given after it, by more than the drift (ErrNeedsNewApproval), and
-// an attempt with no approval past the day's limit (ErrDayLimit). The caller calls Ended when
-// the submission is over.
+// an attempt with no approval past the day's limit (ErrDayLimit). The caller then calls Sent,
+// or Ended when the outcome is not known.
 func (l *Ledger) Begin(a Attempt) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// A stopped ledger gives no verdict on an attempt, only its fault.
+	if l.failed != nil {
+		return l.failed
+	}
 	if prior, tried := l.requests[a.RequestID]; tried && !prior.sent && !l.used[a.ApprovalID] {
 		if l.running[a.RequestID] || !a.ApprovedAt.After(prior.last.Add(a.Drift)) {
 			return ErrNeedsNewApproval
@@ -280,16 +293,10 @@ func (l *Ledger) Begin(a Attempt) error {
 	return err
 }
 
-// Ended says the submission of the request's last attempt is over, whatever came of it. An
-// approval that sends it again is one given after this.
-func (l *Ledger) Ended(requestID string, at time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.running, requestID)
-	if s, tried := l.requests[requestID]; tried && at.After(s.last) {
-		s.last = at
-		l.requests[requestID] = s
-	}
+// Ended records that the submission of the request's last attempt is over with no known
+// outcome. An approval that sends it again is one given after this.
+func (l *Ledger) Ended(requestID string, at time.Time) error {
+	return l.write(record{V: version, Kind: kindEnded, Request: requestID, At: at.UTC()})
 }
 
 // Auto is how many attempts with no approval the day of at holds.
