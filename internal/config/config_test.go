@@ -45,10 +45,8 @@ func fetchVars() map[string]string {
 
 func postVars() map[string]string {
 	return map[string]string{
-		"MAIL_ADAPTER_BUS_URL":    "https://bus.example.org",
-		"MAIL_ADAPTER_BUS_ROOM":   "!mail:example.org",
-		"MAIL_ADAPTER_BUS_TOKEN":  fakeWords,
-		"MAIL_ADAPTER_QUEUE_FILE": "/var/lib/adapter/queue.json",
+		"MAIL_ADAPTER_BUS_BUNDLE_FILE": "/run/adapter/bus/mail-in.json",
+		"MAIL_ADAPTER_QUEUE_FILE":      "/var/lib/adapter/queue.json",
 	}
 }
 
@@ -127,7 +125,7 @@ func TestLoadPostReadsEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadPost: %v", err)
 	}
-	if c.BusURL != "https://bus.example.org" || c.BusRoom != "!mail:example.org" || c.BusToken.Reveal() != fakeWords || c.QueueFile == "" {
+	if c.BusBundleFile != "/run/adapter/bus/mail-in.json" || c.QueueFile == "" {
 		t.Fatalf("got %+v", c)
 	}
 }
@@ -162,9 +160,7 @@ func TestBadValuesNameTheVariableAndNotTheValue(t *testing.T) {
 		"MAIL_ADAPTER_QUEUE_MAX":                {"", "zzvalue", "0", "1001", "1000000"},
 		"MAIL_ADAPTER_SOCKET":                   {"", "zzvalue.sock", "/zzvalue" + strings.Repeat("x", maxSocketPath)},
 		"MAIL_ADAPTER_READER_TOKEN":             {"", "zzvalue\n"},
-		"MAIL_ADAPTER_BUS_URL":                  {"", "zzvalue\n"},
-		"MAIL_ADAPTER_BUS_ROOM":                 {"", "zzvalue\n"},
-		"MAIL_ADAPTER_BUS_TOKEN":                {"", "zzvalue\n"},
+		"MAIL_ADAPTER_BUS_BUNDLE_FILE":          {"", "zzvalue.json"},
 	}
 	tried := map[string]bool{}
 	for program, l := range loaders {
@@ -234,7 +230,7 @@ func TestNoSecretEverPrints(t *testing.T) {
 		printed = append(printed, string(data))
 		// The verbs are not constants, so vet lets the wrong ones be tried as well.
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
-			printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken), fmt.Sprintf(verb, c.BusToken))
+			printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken))
 		}
 	}
 	if slices.ContainsFunc(printed, func(s string) bool {

@@ -31,6 +31,8 @@ const (
 	requestTimeout = 30 * time.Second
 	// socketMode lets the service's group connect, and no one else.
 	socketMode = 0o660
+	// maxBundleBytes bounds the bus's bundle, which holds a certificate and little else.
+	maxBundleBytes = 1 << 18
 )
 
 type wallClock struct{}
@@ -133,7 +135,11 @@ func postAnswers(ctx context.Context, environ []string, stdout io.Writer) error 
 	if err != nil {
 		return err
 	}
-	room, err := matrixroom.New(settings.BusURL, settings.BusRoom, settings.BusToken.Reveal())
+	bundle, err := readPrivate(settings.BusBundleFile)
+	if err != nil {
+		return err
+	}
+	room, err := matrixroom.Open(bundle)
 	if err != nil {
 		return err
 	}
@@ -144,6 +150,30 @@ func postAnswers(ctx context.Context, environ []string, stdout io.Writer) error 
 		return errors.Join(passErr, fmt.Errorf("post: report: %w", err))
 	}
 	return passErr
+}
+
+// readPrivate reads a bounded file that only its owner may open.
+func readPrivate(path string) (data []byte, err error) {
+	file, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("post: bundle: %w", err)
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("post: bundle: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("post: bundle: not a file only its owner can open")
+	}
+	data, err = io.ReadAll(io.LimitReader(file, maxBundleBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("post: bundle: %w", err)
+	}
+	if len(data) > maxBundleBytes {
+		return nil, errors.New("post: bundle: too large")
+	}
+	return data, nil
 }
 
 // fetchMail makes one pass from the mailbox into the queue and writes its counts.

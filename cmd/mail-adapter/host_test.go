@@ -170,10 +170,23 @@ func TestPostPutsTheWaitingAnswersInTheRoom(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	environ := prefixed("BUS_URL="+homeserver.URL, "BUS_ROOM=!mail:example.org", "BUS_TOKEN="+word, "QUEUE_FILE="+queue)
+	bundle := filepath.Join(t.TempDir(), "mail-in.json")
+	content := `{"seat":{"v":2,"base_url":"` + homeserver.URL + `","main_room":"!mail:example.org","comms_kind":"mail-in","user_id":"@reader:example.org","device_id":"seat"},"token":"` + word + `"}`
+	if err := os.WriteFile(bundle, []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	environ := prefixed("BUS_BUNDLE_FILE="+bundle, "QUEUE_FILE="+queue)
 	code, out, errs := exec(t, []string{"post"}, environ, "")
 	if code != 0 || out != "posted 1\n" || errs != "" || len(lines) != 1 {
 		t.Fatalf("code %d, out %q, errs %q, lines %q", code, out, errs, lines)
+	}
+	// A file that others can read is not used.
+	if err := os.Chmod(bundle, 0o640); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
+	code, _, errs = exec(t, []string{"post"}, environ, "")
+	if code != 1 || !strings.Contains(errs, "only its owner") || strings.Contains(errs, word) {
+		t.Fatalf("code %d, errs %q", code, errs)
 	}
 }
 

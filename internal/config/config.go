@@ -64,9 +64,7 @@ type Config struct {
 	QueueMax        int
 	Socket          string
 	ReaderToken     Secret
-	BusURL          string
-	BusRoom         string
-	BusToken        Secret
+	BusBundleFile   string
 }
 
 // LoadServe reads the service's configuration from environment entries of the form
@@ -103,15 +101,13 @@ func LoadFetch(environ []string) (Config, error) {
 	})
 }
 
-// LoadPost is LoadServe for the program that posts the answers: it alone holds the bus
-// token.
+// LoadPost is LoadServe for the program that posts the answers: it alone is told where
+// the bus's bundle is.
 func LoadPost(environ []string) (Config, error) {
 	return load(environ, func(r *reader) Config {
 		return Config{
-			BusURL:    r.printable("BUS_URL"),
-			BusRoom:   r.printable("BUS_ROOM"),
-			BusToken:  secret(r.printable("BUS_TOKEN")),
-			QueueFile: r.absolutePath("QUEUE_FILE"),
+			BusBundleFile: r.absolutePath("BUS_BUNDLE_FILE"),
+			QueueFile:     r.absolutePath("QUEUE_FILE"),
 		}
 	})
 }
