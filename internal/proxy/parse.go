@@ -84,6 +84,31 @@ type Result struct {
 	Facts           []Fact
 }
 
+// Check holds a Result that Parse did not just make, one read back from a file another
+// program writes, to the same limits.
+func (r Result) Check() error {
+	if err := checkText("summary", r.Summary, 1, MaxSummaryRunes); err != nil {
+		return err
+	}
+	if !kinds[r.Kind] || (r.SuggestedAction != "" && !actions[r.SuggestedAction]) {
+		return refuse("kind or suggested_action is not in its closed set")
+	}
+	if len(r.Facts) > MaxFacts {
+		return refuse("more than %d facts", MaxFacts)
+	}
+	keys := map[string]bool{}
+	for _, f := range r.Facts {
+		if keys[f.Key] {
+			return refuse("a repeated fact key")
+		}
+		keys[f.Key] = true
+		if err := errors.Join(checkKey(f.Key), checkText("fact value", f.Value, 1, MaxValueRunes)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func refuse(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrSchema}, args...)...)
 }

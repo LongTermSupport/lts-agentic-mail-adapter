@@ -43,7 +43,7 @@ func (s FileStore) mode() (fs.FileMode, error) {
 // lockFile opens the lock. Its maker sets the mode, whatever the umask took off; another
 // user can only open it.
 func (s FileStore) lockFile(mode fs.FileMode) (*os.File, error) {
-	lock, err := os.OpenFile(filepath.Clean(s.Path+".lock"), os.O_CREATE|os.O_RDWR, mode)
+	lock, err := os.OpenFile(filepath.Clean(s.Path+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, mode)
 	if err != nil {
 		return nil, fmt.Errorf("fetch: lock: %w", err)
 	}
@@ -103,7 +103,7 @@ func (s FileStore) Update(change func(*State) error) (err error) {
 // read returns the document and its bytes; a missing file is an empty state.
 func (s FileStore) read() (doc document, data []byte, err error) {
 	doc.Version = stateVersion
-	file, err := os.Open(filepath.Clean(s.Path))
+	file, err := os.OpenFile(filepath.Clean(s.Path), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return doc, nil, nil
 	}

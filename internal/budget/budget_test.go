@@ -229,6 +229,8 @@ func TestRestoreRejectsInconsistentSnapshots(t *testing.T) {
 	b := plain(t, Limits{PerDay: 5, PerInboxPerDay: 2})
 	day := time.Date(2026, time.March, 10, 0, 0, 0, 0, time.UTC)
 	bad := map[string]Snapshot{
+		"spent on no day":     {Global: 1},
+		"an inbox on no day":  {Inboxes: map[string]int{"a": 1}},
 		"negative global":     {Day: day, Global: -1},
 		"global over cap":     {Day: day, Global: 6},
 		"inbox over cap":      {Day: day, Global: 3, Inboxes: map[string]int{"a": 3}},

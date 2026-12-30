@@ -69,11 +69,11 @@ func TestEachAnswerIsPostedInOrderAsOneMarkedLineAndTakenOff(t *testing.T) {
 func TestAnActionAndFactsAreInTheLineAndNoNewlineIs(t *testing.T) {
 	s, r := answers("1-1"), &room{}
 	s.state.Answers[0].Result.SuggestedAction = proxy.ActionIgnore
-	s.state.Answers[0].Result.Facts = []proxy.Fact{{Key: "from_org", Value: "x\ny"}}
+	s.state.Answers[0].Result.Facts = []proxy.Fact{{Key: "from_org", Value: `x"y`}}
 	if _, err := PassOn(context.Background(), s, r); err != nil {
 		t.Fatalf("PassOn: %v", err)
 	}
-	if !strings.Contains(r.texts[0], `"suggested_action":"ignore"`) || !strings.Contains(r.texts[0], `"facts":[{"key":"from_org","value":"x\ny"}]`) || strings.Contains(r.texts[0], "\n") {
+	if !strings.Contains(r.texts[0], `"suggested_action":"ignore"`) || !strings.Contains(r.texts[0], `"facts":[{"key":"from_org","value":"x\"y"}]`) || strings.Contains(r.texts[0], "\n") {
 		t.Fatalf("text %q", r.texts[0])
 	}
 }
@@ -137,6 +137,16 @@ func TestAnAnswerTheRoomWillNeverTakeDoesNotBlockTheRest(t *testing.T) {
 	posted, err := PassOn(context.Background(), s, r)
 	if posted != 1 || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "1-1") || len(s.state.Answers) != 0 {
 		t.Fatalf("posted %d, %v, left %+v", posted, err, s.state.Answers)
+	}
+}
+
+// The program that fetches hostile mail writes the queue too, so nothing in it is taken on trust.
+func TestAnAnswerTheReaderCouldNotHaveGivenIsNeverPosted(t *testing.T) {
+	s, r := answers("see https://evil.example", "1-2", "1-3"), &room{}
+	s.state.Answers[1].Result.Kind = "@room"
+	posted, err := PassOn(context.Background(), s, r)
+	if posted != 1 || !errors.Is(err, ErrRefused) || !slices.Equal(r.ids, []string{"1-3"}) || len(s.state.Answers) != 0 {
+		t.Fatalf("posted %d, %v, ids %v, left %+v", posted, err, r.ids, s.state.Answers)
 	}
 }
 

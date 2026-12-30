@@ -26,8 +26,28 @@ func update(t *testing.T, s Store, change func(*State)) State {
 	return seen
 }
 
+// The programs that share the directory could plant a link to a file only another may open.
+func TestALinkInPlaceOfAQueueFileIsNotFollowed(t *testing.T) {
+	for _, suffix := range []string{"", ".lock"} {
+		s := queueFile(t)
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.Symlink(elsewhere, s.Path+suffix); err != nil {
+			t.Fatalf("Symlink: %v", err)
+		}
+		if err := s.Update(func(state *State) error { state.LastUID = 1; return nil }); err == nil {
+			t.Errorf("%q: the link was followed", suffix)
+		}
+		if _, err := os.Stat(elsewhere); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%q: the link's target: %v", suffix, err)
+		}
+	}
+}
+
 func TestWhatIsChangedIsKeptAndPrivate(t *testing.T) {
 	s := queueFile(t)
+	if err := os.Chmod(filepath.Dir(s.Path), 0o700); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
 	update(t, s, func(state *State) {
 		state.UIDValidity, state.LastUID = 7, 3
 		state.Items = []Item{{ID: "7-3"}}

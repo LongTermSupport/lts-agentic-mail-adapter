@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -62,11 +63,7 @@ func PassOn(ctx context.Context, store fetch.Store, room Room) (posted int, err 
 	}
 	var refused []error
 	for _, answer := range waiting {
-		text, err := compose(answer.ID, answer.Result)
-		if err != nil {
-			return posted, errors.Join(append(refused, err)...)
-		}
-		postErr := room.Post(ctx, answer.ID, text)
+		postErr := send(ctx, room, answer)
 		if postErr != nil && !errors.Is(postErr, ErrRefused) {
 			return posted, errors.Join(append(refused, fmt.Errorf("mailin: post: %w", postErr))...)
 		}
@@ -77,12 +74,28 @@ func PassOn(ctx context.Context, store fetch.Store, room Room) (posted int, err 
 			return posted, errors.Join(append(refused, fmt.Errorf("mailin: save: %w", err))...)
 		}
 		if postErr != nil {
-			refused = append(refused, fmt.Errorf("mailin: mail %s: %w", answer.ID, postErr))
+			refused = append(refused, fmt.Errorf("mailin: mail %.40q: %w", answer.ID, postErr))
 			continue
 		}
 		posted++
 	}
 	return posted, errors.Join(refused...)
+}
+
+// mailID is the form of the ids the fetch pass makes.
+var mailID = regexp.MustCompile(`^[0-9]{1,10}-[0-9]{1,10}$`)
+
+// send posts one answer. The queue is written by the program that reads hostile mail too, so
+// an answer the reader could not have given is refused like one the room will not take.
+func send(ctx context.Context, room Room, answer fetch.Answer) error {
+	if !mailID.MatchString(answer.ID) || answer.Result.Check() != nil {
+		return fmt.Errorf("%w: not an answer the reader could have given", ErrRefused)
+	}
+	text, err := compose(answer.ID, answer.Result)
+	if err != nil {
+		return err
+	}
+	return room.Post(ctx, answer.ID, text)
 }
 
 // compose writes one answer as the mark and one line of JSON of at most MaxLineBytes:

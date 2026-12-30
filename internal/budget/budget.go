@@ -221,6 +221,10 @@ func (b *Budget) checkSnapshot(s Snapshot) error {
 	if !s.Day.IsZero() && !s.Day.Equal(utcDay(s.Day)) {
 		return fmt.Errorf("%w: day %s is not a UTC midnight", ErrInvalidSnapshot, s.Day)
 	}
+	// The next Take would start a day over such counts, and so refund them.
+	if s.Day.IsZero() && (s.Global != 0 || len(s.Inboxes) != 0) {
+		return fmt.Errorf("%w: slots spent on no day", ErrInvalidSnapshot)
+	}
 	if tomorrow := utcDay(b.clock.Now()).AddDate(0, 0, 1); s.Day.After(tomorrow) {
 		return fmt.Errorf("%w: day %s is more than one day ahead of now", ErrInvalidSnapshot, s.Day)
 	}

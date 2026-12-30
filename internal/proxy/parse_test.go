@@ -11,6 +11,30 @@ import (
 const valid = `{"summary":"Asks when the invoice is due.","kind":"question",` +
 	`"suggested_action":"ask_human","facts":[{"key":"invoice_no","value":"A-17"}]}`
 
+// A Result read back from the queue is held to what Parse would have given.
+func TestAResultParseCouldNotHaveMadeFailsTheCheck(t *testing.T) {
+	good := Result{Summary: "s", Kind: KindNotice, SuggestedAction: ActionIgnore, Facts: []Fact{{Key: "a", Value: "v"}}}
+	if err := good.Check(); err != nil {
+		t.Fatalf("a good one: %v", err)
+	}
+	for name, change := range map[string]func(*Result){
+		"no summary":           func(r *Result) { r.Summary = "" },
+		"a newline":            func(r *Result) { r.Summary = "a\nb" },
+		"an unknown kind":      func(r *Result) { r.Kind = "@room" },
+		"an unknown action":    func(r *Result) { r.SuggestedAction = "https://example.org" },
+		"a key outside a to z": func(r *Result) { r.Facts = []Fact{{Key: "A.b", Value: "v"}} },
+		"an empty value":       func(r *Result) { r.Facts = []Fact{{Key: "a"}} },
+		"a key twice":          func(r *Result) { r.Facts = []Fact{{Key: "a", Value: "v"}, {Key: "a", Value: "w"}} },
+		"too many facts":       func(r *Result) { r.Facts = make([]Fact, MaxFacts+1) },
+	} {
+		r := good
+		change(&r)
+		if err := r.Check(); err == nil {
+			t.Errorf("%s passed", name)
+		}
+	}
+}
+
 func TestParseAcceptsValid(t *testing.T) {
 	r, err := Parse([]byte(valid))
 	if err != nil {

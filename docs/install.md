@@ -42,8 +42,11 @@ rm mail-in.json
 Each unit has its own user, and they share the queue directory and nothing else. In a directory
 its group may write, the programs make the queue's files group-writable; the directory's set-group
 bit gives them the queue's group. So `fetch`, which reads hostile mail, cannot read the bus
-bundle, the reader token or the budget. It does write the queue, so a compromised `fetch` could
-still put a marked, defanged line in the room through `post`.
+bundle, the reader token or the budget.
+
+It does write the queue. A compromised `fetch` can hand the reader mail it has not sanitised,
+and can queue answers of its own making: `post` holds each to the reader's closed form and
+defangs it, but their number is bounded by neither the reader nor the budget.
 
 `post` takes the bundle only as a regular file (no link), owned by its own user, with no right
 for group or others. It refuses a bundle whose account is not the mail-in one.
