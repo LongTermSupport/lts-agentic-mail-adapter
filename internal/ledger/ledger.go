@@ -27,6 +27,7 @@ var (
 	ErrSent             = errors.New("ledger: the request was already sent")
 	ErrApprovalUsed     = errors.New("ledger: the approval was already used")
 	ErrNeedsNewApproval = errors.New("ledger: an earlier attempt has no known outcome, and the approval was not given after it")
+	ErrDayLimit         = errors.New("ledger: the day's limit of sends without a human is reached")
 )
 
 // State is what the ledger knows of a request.
@@ -49,6 +50,10 @@ type Attempt struct {
 	ApprovedAt time.Time
 	Hash       string
 	At         time.Time
+	// Drift is how far the clock that gave ApprovedAt may be ahead of the one that gives At.
+	Drift time.Duration
+	// AutoPerDay is the most attempts with no approval in one day (UTC). It binds those only.
+	AutoPerDay int
 }
 
 const (
@@ -79,7 +84,14 @@ type Ledger struct {
 	failed   error
 	requests map[string]requestState
 	used     map[string]bool
+	// running holds the requests whose submission this process has begun and not ended.
+	running map[string]bool
+	// auto counts the attempts with no approval, by day.
+	auto map[string]int
 }
+
+// day is the day an attempt counts against.
+func day(at time.Time) string { return at.UTC().Format(time.DateOnly) }
 
 // Open reads the ledger at path, creating an empty one, and holds it until Close. A ledger another
 // process holds, or a damaged one, is an error.
@@ -88,7 +100,7 @@ func Open(path string) (*Ledger, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
-	l := &Ledger{file: f, requests: map[string]requestState{}, used: map[string]bool{}}
+	l := &Ledger{file: f, requests: map[string]requestState{}, used: map[string]bool{}, running: map[string]bool{}, auto: map[string]int{}}
 	if err := l.load(path); err != nil {
 		return nil, errors.Join(fmt.Errorf("ledger: %s: %w", path, err), f.Close())
 	}
@@ -202,6 +214,8 @@ func (l *Ledger) apply(r record) {
 		s.last = r.At
 		if r.Approval != "" {
 			l.used[r.Approval] = true
+		} else {
+			l.auto[day(r.At)]++
 		}
 	}
 	l.requests[r.Request] = s
@@ -212,6 +226,11 @@ func (l *Ledger) apply(r record) {
 func (l *Ledger) write(r record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.writeHeld(r)
+}
+
+// writeHeld is write for a caller that holds mu.
+func (l *Ledger) writeHeld(r record) error {
 	if l.failed != nil {
 		return l.failed
 	}
@@ -236,13 +255,51 @@ func (l *Ledger) write(r record) error {
 
 // Begin records a, on disk, before its submission. Only a nil error lets the submission be made.
 // It refuses a request already sent (ErrSent), an approval already used, for any request
-// (ErrApprovalUsed), and a request whose earlier attempt has no outcome unless the approval was
-// given after that attempt (ErrNeedsNewApproval).
+// (ErrApprovalUsed), a request whose earlier attempt has no outcome unless that attempt has
+// ended and the approval was given after it, by more than the drift (ErrNeedsNewApproval), and
+// an attempt with no approval past the day's limit (ErrDayLimit). The caller calls Ended when
+// the submission is over.
 func (l *Ledger) Begin(a Attempt) error {
-	return l.write(record{
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if prior, tried := l.requests[a.RequestID]; tried && !prior.sent && !l.used[a.ApprovalID] {
+		if l.running[a.RequestID] || !a.ApprovedAt.After(prior.last.Add(a.Drift)) {
+			return ErrNeedsNewApproval
+		}
+	}
+	if a.ApprovalID == "" && a.AutoPerDay > 0 && l.auto[day(a.At)] >= a.AutoPerDay {
+		return ErrDayLimit
+	}
+	err := l.writeHeld(record{
 		V: version, Kind: kindAttempt, Request: a.RequestID, Approval: a.ApprovalID,
 		ApprovedAt: a.ApprovedAt.UTC(), Hash: a.Hash, At: a.At.UTC(),
 	})
+	if err == nil {
+		l.running[a.RequestID] = true
+	}
+	return err
+}
+
+// Ended says the submission of the request's last attempt is over, whatever came of it. An
+// approval that sends it again is one given after this.
+func (l *Ledger) Ended(requestID string, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.running, requestID)
+	if s, tried := l.requests[requestID]; tried && at.After(s.last) {
+		s.last = at
+		l.requests[requestID] = s
+	}
+}
+
+// Auto is how many attempts with no approval the day of at holds.
+func (l *Ledger) Auto(at time.Time) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.failed != nil {
+		return 0, l.failed
+	}
+	return l.auto[day(at)], nil
 }
 
 // Sent records that the submission service took the request's last attempt.

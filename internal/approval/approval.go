@@ -58,15 +58,18 @@ func (d Draft) Hash() string {
 }
 
 // Verdict is what the verifier says of one bus event: its kind as the homeserver confirms it
-// (human, peer, notice, ...), its sender, the draft hash the event's text names, and when the
-// homeserver received it.
+// (human, peer, notice, ...), its sender, its whole text, and when the homeserver received it.
 type Verdict struct {
-	Kind, Sender, Hash string
+	Kind, Sender, Text string
 	At                 time.Time
 }
 
-// Verifier is the `teamchat verify` seam: one method, a verdict for an event id, or an error when
-// it could not reach one.
+// Words is the one text that approves the draft with this hash. A human's message approves only
+// when it is exactly these words: free text is never read as yes or no.
+func Words(hash string) string { return "approve " + hash }
+
+// Verifier is the `teamchat verify` seam: one method, a verdict for an event id in mail-out and
+// in no other room, or an error when it could not reach one.
 type Verifier interface {
 	Verify(ctx context.Context, eventID string) (Verdict, error)
 }
@@ -110,8 +113,8 @@ func (c Checker) Check(ctx context.Context, requester string, d Draft, eventID s
 	if got.Kind != "human" || got.Sender == "" {
 		return Grant{}, fmt.Errorf("approval: the event is %q from %q, not a verified human's", got.Kind, got.Sender)
 	}
-	if got.Hash == "" || got.Hash != d.Hash() {
-		return Grant{}, errors.New("approval: the approval is of another draft than the one to be sent")
+	if got.Text != Words(d.Hash()) {
+		return Grant{}, errors.New("approval: the message does not approve the draft that is to be sent")
 	}
 	if err := c.fresh(got.At); err != nil {
 		return Grant{}, err

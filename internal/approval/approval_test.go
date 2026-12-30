@@ -50,7 +50,7 @@ func draft() Draft {
 }
 
 func approved(d Draft) Verdict {
-	return Verdict{Kind: "human", Sender: "@alice:team.example", Hash: d.Hash(), At: now.Add(-time.Minute)}
+	return Verdict{Kind: "human", Sender: "@alice:team.example", Text: Words(d.Hash()), At: now.Add(-time.Minute)}
 }
 
 func checker(v *verifier) Checker {
@@ -150,12 +150,16 @@ func TestOnlyAVerifiedHumanCounts(t *testing.T) {
 	d := draft()
 	at := now.Add(-time.Minute)
 	for name, vd := range map[string]Verdict{
-		"a seat":          {Kind: "peer", Sender: "@work.3+desk.podman:team.example", Hash: d.Hash(), At: at},
-		"an agent notice": {Kind: "notice", Sender: coordinator, Hash: d.Hash(), At: at},
-		"no kind":         {Sender: "@alice:team.example", Hash: d.Hash(), At: at},
-		"no sender":       {Kind: "human", Hash: d.Hash(), At: at},
-		"another message": {Kind: "human", Sender: "@alice:team.example", Hash: "deadbeef", At: at},
-		"no hash":         {Kind: "human", Sender: "@alice:team.example", At: at},
+		"a seat":          {Kind: "peer", Sender: "@work.3+desk.podman:team.example", Text: Words(d.Hash()), At: at},
+		"an agent notice": {Kind: "notice", Sender: coordinator, Text: Words(d.Hash()), At: at},
+		"no kind":         {Sender: "@alice:team.example", Text: Words(d.Hash()), At: at},
+		"no sender":       {Kind: "human", Text: Words(d.Hash()), At: at},
+		"another message": {Kind: "human", Sender: "@alice:team.example", Text: Words("deadbeef"), At: at},
+		"no text":         {Kind: "human", Sender: "@alice:team.example", At: at},
+		"the hash alone":  {Kind: "human", Sender: "@alice:team.example", Text: d.Hash(), At: at},
+		// Only the closed form approves: naming the draft is not saying yes to it.
+		"a refusal":       {Kind: "human", Sender: "@alice:team.example", Text: "No, do not send " + d.Hash(), At: at},
+		"words around it": {Kind: "human", Sender: "@alice:team.example", Text: "do not " + Words(d.Hash()), At: at},
 	} {
 		if err := check(&verifier{verdicts: map[string]Verdict{humanID: vd}}, d, humanID); err == nil {
 			t.Errorf("%s was accepted as an approval", name)

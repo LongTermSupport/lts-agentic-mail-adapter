@@ -93,6 +93,45 @@ func TestAnAttemptWithNoOutcomeNeedsAnApprovalGivenAfterIt(t *testing.T) {
 	begin(t, l, Attempt{RequestID: "$r", ApprovalID: "$a2", ApprovedAt: t0.Add(time.Second), Hash: "h", At: t0.Add(time.Hour)})
 }
 
+func TestAnAttemptIsNotRepeatedWhileItRunsOrWithinTheClockDrift(t *testing.T) {
+	l := open(t, filepath.Join(t.TempDir(), "ledger"))
+	defer closeIt(t, l)
+	begin(t, l, approved("$r", "$a1", t0))
+	again := Attempt{RequestID: "$r", ApprovalID: "$a2", ApprovedAt: t0.Add(time.Hour), Hash: "h", At: t0.Add(time.Hour), Drift: time.Minute}
+	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
+		t.Errorf("while the first attempt runs: %v", err)
+	}
+	l.Ended("$r", t0.Add(2*time.Hour))
+	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
+		t.Errorf("an approval given before the attempt ended: %v", err)
+	}
+	again.ApprovedAt = t0.Add(2*time.Hour + time.Minute)
+	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
+		t.Errorf("an approval within the drift: %v", err)
+	}
+	again.ApprovedAt = t0.Add(2*time.Hour + time.Minute + time.Second)
+	begin(t, l, again)
+}
+
+func TestAttemptsWithNoApprovalAreLimitedByDayAcrossRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := open(t, path)
+	auto := func(request string, at time.Time) Attempt {
+		return Attempt{RequestID: request, Hash: "h", At: at, AutoPerDay: 1}
+	}
+	begin(t, l, auto("$r1", t0))
+	closeIt(t, l)
+	l = open(t, path)
+	defer closeIt(t, l)
+	if n, err := l.Auto(t0); err != nil || n != 1 {
+		t.Errorf("Auto = %d, %v", n, err)
+	}
+	if err := l.Begin(auto("$r2", t0.Add(time.Hour))); !errors.Is(err, ErrDayLimit) {
+		t.Errorf("past the limit: %v", err)
+	}
+	begin(t, l, auto("$r3", t0.Add(24*time.Hour)))
+}
+
 func TestASentRequestIsNeverAttemptedAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ledger")
 	l := open(t, path)

@@ -123,18 +123,61 @@ func TestAnUnknownOutcomeIsRetriedOnlyOnANewApproval(t *testing.T) {
 		t.Fatalf("result %+v, err %v", got, err)
 	}
 	s.err = nil
-	d.Now = func() time.Time { return now.Add(2 * time.Minute) }
+	d.Now = func() time.Time { return now.Add(5 * time.Minute) }
 	process(t, d, s, in, StatusRefused, ReasonApproval, 1)
 
 	in.ApprovalEvent = "$given-before"
+	process(t, d, s, in, StatusRefused, ReasonApproval, 1)
+
+	// The homeserver's clock may be ahead, so this may still have been given before the attempt.
+	v.verdict.At = now.Add(approval.MaxClockDrift)
 	process(t, d, s, in, StatusRefused, ReasonApproval, 1)
 
 	in.ApprovalEvent = ""
 	process(t, d, s, in, StatusNeedsApproval, "", 1)
 
 	in.ApprovalEvent = "$given-after"
-	v.verdict.At = now.Add(time.Minute)
+	v.verdict.At = now.Add(3 * time.Minute)
 	process(t, d, s, in, StatusSend, "", 2)
+}
+
+func TestASecondApprovalDoesNotSendWhileTheFirstSubmissionRuns(t *testing.T) {
+	in := inbound("a@x.org")
+	in.ApprovalEvent = "$approval"
+	d, v := approvedDecider(t, in)
+	s := &fakeSender{}
+	s.onSend = func() {
+		s.onSend = nil
+		second := in
+		second.ApprovalEvent = "$second"
+		d.Now = func() time.Time { return now.Add(10 * time.Minute) }
+		v.verdict.At = now.Add(9 * time.Minute)
+		process(t, d, s, second, StatusRefused, ReasonApproval, 1)
+	}
+	process(t, d, s, in, StatusSend, "", 1)
+}
+
+func TestSendsWithoutAHumanStopAtTheDaysLimit(t *testing.T) {
+	d := newDecider(t, nil, &fakeVerifier{})
+	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn, AutoPerDay: 2}, []patterns.Rule{allow("*@x.org", true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Policy = func() Policy { return p }
+	s := &fakeSender{}
+	for i, id := range []string{"$one", "$two", "$three"} {
+		in := inbound("a@x.org")
+		in.RequestID = id
+		if i < 2 {
+			process(t, d, s, in, StatusSend, "", i+1)
+		} else {
+			process(t, d, s, in, StatusNeedsApproval, "", 2)
+		}
+	}
+	d.Now = func() time.Time { return now.Add(24 * time.Hour) }
+	tomorrow := inbound("a@x.org")
+	tomorrow.RequestID = "$four"
+	process(t, d, s, tomorrow, StatusSend, "", 3)
 }
 
 func TestAnUnknownOutcomeOfASendWithoutAHumanNeedsOne(t *testing.T) {

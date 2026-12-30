@@ -66,13 +66,15 @@ func (c *converter) markup() error {
 
 func (c *converter) comment() {
 	c.r.flag(FlagHTMLComment)
-	end := strings.Index(c.low[c.pos+4:], "-->")
+	// Searching from the opening dashes takes "<!-->" and "<!--->" as whole comments, as a
+	// mail client does.
+	end := strings.Index(c.low[c.pos+2:], "-->")
 	if end < 0 {
 		c.r.flag(FlagMalformedHTML)
 		c.pos = len(c.src)
 		return
 	}
-	c.pos += 4 + end + 3
+	c.pos += 2 + end + 3
 }
 
 // skipPast moves to just after the next b at or beyond from; with none, the rest is dropped.

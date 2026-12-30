@@ -50,16 +50,17 @@ func (d *Decider) Process(ctx context.Context, enabled bool, s Sender, in Inboun
 	}
 	err := d.Ledger.Begin(ledger.Attempt{
 		RequestID: in.RequestID, ApprovalID: res.grant.EventID, ApprovedAt: res.grant.At,
-		Hash: res.DraftHash, At: d.Now(),
+		Hash: res.DraftHash, At: d.Now(), Drift: approval.MaxClockDrift, AutoPerDay: res.autoPerDay,
 	})
 	switch {
 	case errors.Is(err, ledger.ErrSent):
 		return refuse(res, ReasonAlreadySent), nil
-	case errors.Is(err, ledger.ErrApprovalUsed), errors.Is(err, ledger.ErrNeedsNewApproval):
+	case errors.Is(err, ledger.ErrApprovalUsed), errors.Is(err, ledger.ErrNeedsNewApproval), errors.Is(err, ledger.ErrDayLimit):
 		return refuse(res, ReasonApproval), nil
 	case err != nil:
 		return refuse(res, ReasonLedger), fmt.Errorf("outbound: request %s was not sent: %w", in.RequestID, err)
 	}
+	defer func() { d.Ledger.Ended(in.RequestID, d.Now()) }()
 	if err := s.Send(ctx, res.Message); err != nil {
 		res.Status, res.Reason = StatusOutcomeUnknown, ReasonSubmission
 		return res, fmt.Errorf("outbound: the submission of request %s ended with no known outcome: %w", in.RequestID, err)

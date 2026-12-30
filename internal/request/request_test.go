@@ -167,6 +167,15 @@ func TestABodyWithAHiddenCharacterIsRefusedAndLinesAndTabsAreKept(t *testing.T) 
 	}
 }
 
+// A mail client decodes an encoded word, so the human would approve other words than are read.
+func TestASubjectWithAnEncodedWordIsRefused(t *testing.T) {
+	r := roster{coordinator: coordinator}
+	body := `{"v":1,"channel":"main","to":"a@b.example","subject":"Re: =?utf-8?B?aGk=?=","body":"b"}`
+	if req, v := Read(r, msg(coordinator, body)); v != Refused {
+		t.Errorf("decided %v, want Refused (request %+v)", v, req)
+	}
+}
+
 func TestAPlainNonASCIISubjectIsRead(t *testing.T) {
 	r := roster{coordinator: coordinator}
 	req, v := Read(r, msg(coordinator, `{"v":1,"channel":"main","to":"a@b.example","subject":"Grüße, 你好","body":"b"}`))

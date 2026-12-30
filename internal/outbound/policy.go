@@ -19,17 +19,20 @@ const (
 	UseOwn
 )
 
-// Mailbox is a sending mailbox: its address in canonical form, and who it serves.
+// Mailbox is a sending mailbox: its address in canonical form, who it serves, and how many mails
+// a day it sends without a human.
 type Mailbox struct {
-	Address string
-	Use     Use
+	Address    string
+	Use        Use
+	AutoPerDay int
 }
 
 // Policy is the configuration one sending mailbox is judged by: its address and its recipient
 // patterns. Build it with LoadPolicy; the zero Policy sends nothing.
 type Policy struct {
-	mailbox string
-	set     patterns.Set
+	mailbox    string
+	set        patterns.Set
+	autoPerDay int
 }
 
 // LoadPolicy reads the policy of m and refuses it whole on any fault. A shared mailbox takes no
@@ -50,7 +53,7 @@ func LoadPolicy(m Mailbox, rules []patterns.Rule) (Policy, error) {
 	if err != nil {
 		return Policy{}, fmt.Errorf("outbound: the policy of %s: %w", m.Address, err)
 	}
-	return Policy{mailbox: m.Address, set: set}, nil
+	return Policy{mailbox: m.Address, set: set, autoPerDay: m.AutoPerDay}, nil
 }
 
 func checkUse(u Use, rules []patterns.Rule) error {

@@ -76,8 +76,9 @@ type Result struct {
 	Message   approval.Message
 	DraftHash string
 
-	grant approval.Grant // the approval a cleared request rests on, empty when it needed none
-	fault error          // why the ledger could not answer
+	grant      approval.Grant // the approval a cleared request rests on, empty when it needed none
+	autoPerDay int            // the day's limit of sends without a human
+	fault      error          // why the ledger could not answer
 }
 
 // Decider holds what a decision reads; a decider that lacks a part refuses. Policy is a function
@@ -100,6 +101,9 @@ const autoSubmitted = "auto-generated"
 // nothing: only Process uses an approval up.
 func (d *Decider) Decide(ctx context.Context, requestID string, m request.Message, approvalEvent string) Result {
 	res := Result{RequestID: requestID}
+	if d.Roster == nil || d.Scrub == nil {
+		return refuse(res, ReasonConfig)
+	}
 	req, verdict := request.Read(d.Roster, m)
 	switch verdict {
 	case request.Ignored, request.ApprovalCandidate:
@@ -144,8 +148,9 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 		return refuse(res, ReasonAlreadySent)
 	}
 	if decision == patterns.SendWithoutHuman && state == ledger.StateNew {
-		res.Status = StatusSend
-		return res
+		if cleared, done := d.withoutHuman(res, policy.autoPerDay); done {
+			return cleared
+		}
 	}
 	if approvalEvent == "" {
 		res.Status = StatusNeedsApproval
@@ -158,6 +163,21 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 	}
 	res.Status = StatusSend
 	return res
+}
+
+// withoutHuman decides a request its recipient's rule lets through unapproved. Past the day's
+// limit it decides nothing, and a human approves as for any other recipient.
+func (d *Decider) withoutHuman(res Result, limit int) (Result, bool) {
+	sent, err := d.Ledger.Auto(d.Now())
+	switch {
+	case err != nil:
+		res.fault = err
+		return refuse(res, ReasonLedger), true
+	case sent >= limit:
+		return res, false
+	}
+	res.Status, res.autoPerDay = StatusSend, limit
+	return res, true
 }
 
 // compose is the whole mail as sent. Every value comes from the policy, the request or its event,

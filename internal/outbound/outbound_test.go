@@ -55,7 +55,7 @@ func msg(sender, text string) request.Message {
 
 func policy(t *testing.T, rules []patterns.Rule) Policy {
 	t.Helper()
-	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn}, rules)
+	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn, AutoPerDay: 100}, rules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func allow(p string, none bool) patterns.Rule {
 
 // human is a verified human's approval of the draft whose hash is given.
 func human(hash string, at time.Time) approval.Verdict {
-	return approval.Verdict{Kind: "human", Sender: "human-1", Hash: hash, At: at}
+	return approval.Verdict{Kind: "human", Sender: "human-1", Text: approval.Words(hash), At: at}
 }
 
 func TestOnlyTheCoordinatorsWellFormedRequestIsActedOn(t *testing.T) {
@@ -199,7 +199,7 @@ func TestAnApprovalMustBeAVerifiedHumansUnexpiredOneOfTheExactDraft(t *testing.T
 		"verified human, same draft": {&fakeVerifier{verdict: human(hash, now)}, StatusSend},
 		"expired":                    {&fakeVerifier{verdict: human(hash, now.Add(-2*time.Hour))}, StatusRefused},
 		"another draft's hash":       {&fakeVerifier{verdict: human("other", now)}, StatusRefused},
-		"a seat's reply":             {&fakeVerifier{verdict: approval.Verdict{Kind: "peer", Sender: "worker-1", Hash: hash, At: now}}, StatusRefused},
+		"a seat's reply":             {&fakeVerifier{verdict: approval.Verdict{Kind: "peer", Sender: "worker-1", Text: approval.Words(hash), At: now}}, StatusRefused},
 		"a verifier with no verdict": {&fakeVerifier{err: errors.New("unreachable")}, StatusRefused},
 	} {
 		d.Verifier = tc.v

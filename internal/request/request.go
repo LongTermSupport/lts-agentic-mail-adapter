@@ -160,6 +160,10 @@ func check(req Request) (Request, error) {
 	if textcheck.HasHidden(req.Channel) || textcheck.HasHidden(req.To) || textcheck.HasHidden(req.Subject) {
 		return Request{}, errors.New("the request's channel, recipient or subject holds a control or hidden character")
 	}
+	// A mail client decodes an encoded word, and the approver reads it undecoded.
+	if strings.Contains(req.Subject, "=?") {
+		return Request{}, errors.New("the request's subject holds an encoded word")
+	}
 	// A human approves what a screen shows, so the body holds nothing a screen does not show. Lines
 	// end in LF alone; the submission writes the line ends the mail needs.
 	if textcheck.HasHidden(strings.NewReplacer("\n", "", "\t", "").Replace(req.Body)) {
