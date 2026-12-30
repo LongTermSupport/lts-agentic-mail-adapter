@@ -39,18 +39,20 @@ func (m *mailbox) Fetch(_ context.Context, uid uint32, _ int) ([]byte, error) {
 
 type store struct {
 	state State
-	found bool
-	err   error
+	// err fails every change that alters the cursor, as a full disk would.
+	err error
 }
 
-func (s *store) Load() (State, bool, error) { return s.state, s.found, nil }
-
-func (s *store) Save(state State) error {
-	if s.err != nil {
+func (s *store) Update(change func(*State) error) error {
+	next := s.state
+	next.Items = slices.Clone(s.state.Items)
+	if err := change(&next); err != nil {
+		return err
+	}
+	if s.err != nil && next.LastUID != s.state.LastUID {
 		return s.err
 	}
-	s.state, s.found = state, true
-	s.state.Items = slices.Clone(state.Items)
+	s.state = next
 	return nil
 }
 
@@ -144,7 +146,7 @@ func TestAFailureKeepsWhatWasDoneAndNothingMore(t *testing.T) {
 }
 
 func TestAReplacedMailboxStopsThePass(t *testing.T) {
-	s := &store{state: State{UIDValidity: 6, LastUID: 9}, found: true}
+	s := &store{state: State{UIDValidity: 6, LastUID: 9}}
 	box := &mailbox{validity: 7, mails: map[uint32]string{10: mail("x")}}
 	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, ErrMailboxReplaced) || s.state.LastUID != 9 {
 		t.Fatalf("err %v, state %+v", err, s.state)

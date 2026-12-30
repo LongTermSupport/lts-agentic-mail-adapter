@@ -35,10 +35,10 @@ type State struct {
 	Items       []Item
 }
 
-// Store keeps the state; found is false before the first Save.
+// Store keeps the state. Update is whole: change sees the state as it is, zero before
+// anything was kept, and its alterations are kept only when it returns nil.
 type Store interface {
-	Load() (state State, found bool, err error)
-	Save(state State) error
+	Update(change func(*State) error) error
 }
 
 // Options bound one pass.
@@ -57,27 +57,32 @@ type Report struct {
 
 // Pass queues the mail that arrived since the last pass. The state is saved after each
 // message, so a failure loses no work and repeats none. A mail that cannot be judged is
-// passed over for good; no error or count holds anything of it.
+// passed over for good; no error or count holds anything of it. The store is not held
+// while mail is fetched, so the service goes on answering meanwhile.
 func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, error) {
 	var report Report
-	state, found, err := store.Load()
+	kept, err := look(store)
 	if err != nil {
-		return report, fmt.Errorf("fetch: load: %w", err)
+		return report, err
 	}
 	opened, err := box.Examine(ctx, o.Mailbox)
 	if err != nil {
 		return report, fmt.Errorf("fetch: examine: %w", err)
 	}
-	if found && state.UIDValidity != opened.UIDValidity {
+	if kept.UIDValidity != 0 && kept.UIDValidity != opened.UIDValidity {
 		return report, ErrMailboxReplaced
 	}
-	state.UIDValidity = opened.UIDValidity
-	uids, err := box.SearchAfter(ctx, state.LastUID)
+	uids, err := box.SearchAfter(ctx, kept.LastUID)
 	if err != nil {
 		return report, fmt.Errorf("fetch: search: %w", err)
 	}
 	for _, uid := range uids {
-		if len(state.Items) >= o.MaxQueued {
+		// Only a pass adds to the queue, so room seen here stays.
+		now, err := look(store)
+		if err != nil {
+			return report, err
+		}
+		if len(now.Items) >= o.MaxQueued {
 			report.Full = true
 			return report, nil
 		}
@@ -85,11 +90,13 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		if err != nil {
 			return report, fmt.Errorf("fetch: message: %w", err)
 		}
-		if judged {
-			state.Items = append(state.Items, Item{ID: fmt.Sprintf("%d-%d", state.UIDValidity, uid), Mail: mail})
-		}
-		state.LastUID = uid
-		if err := store.Save(state); err != nil {
+		if err := store.Update(func(state *State) error {
+			state.UIDValidity, state.LastUID = opened.UIDValidity, uid
+			if judged {
+				state.Items = append(state.Items, Item{ID: fmt.Sprintf("%d-%d", opened.UIDValidity, uid), Mail: mail})
+			}
+			return nil
+		}); err != nil {
 			return report, fmt.Errorf("fetch: save: %w", err)
 		}
 		if judged {
@@ -99,6 +106,18 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		}
 	}
 	return report, nil
+}
+
+// look returns the state as it is, changing nothing.
+func look(store Store) (State, error) {
+	var seen State
+	if err := store.Update(func(state *State) error {
+		seen = *state
+		return nil
+	}); err != nil {
+		return State{}, fmt.Errorf("fetch: load: %w", err)
+	}
+	return seen, nil
 }
 
 // read fetches and judges one message; judged is false for one to pass over.
