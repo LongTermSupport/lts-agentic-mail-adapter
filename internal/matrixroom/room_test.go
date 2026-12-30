@@ -178,8 +178,8 @@ func TestABundleThatIsNotTheMailRoomAccountsIsRefused(t *testing.T) {
 		"no user":            {"user_id": ""},
 		"no device":          {"device_id": ""},
 		"plain http abroad":  {"base_url": "http://bus.example.org"},
-		"a path":             {"base_url": "https://bus.example.org/x", "tls_ca": "zz"},
-		"user in the url":    {"base_url": "https://someone@bus.example.org"},
+		"a path":             {"base_url": "http://127.0.0.1:1/x"},
+		"user in the url":    {"base_url": "http://someone@127.0.0.1:1"},
 		"tls with no anchor": {"base_url": "https://bus.example.org"},
 		"not a certificate":  {"base_url": "https://bus.example.org", "tls_ca": "zz"},
 	} {
