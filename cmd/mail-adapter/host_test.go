@@ -31,7 +31,7 @@ func hostEnv(t *testing.T) (environ []string, socket string) {
 		"IMAP_HOST=127.0.0.1", "IMAP_PORT=1", "IMAP_TLS_NAME=mail.example.org",
 		"IMAP_USER=team@example.org", "IMAP_PASSWORD=" + word, "IMAP_MAILBOX=INBOX",
 		"INBOX_ID=team", "MAX_MESSAGE_BYTES=1000",
-		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=5", "BUDGET_RESERVE=0",
+		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=4","BUDGET_RESERVE=0",
 		"BUDGET_STATE_FILE=" + filepath.Join(directory, "budget.json"),
 		"QUEUE_FILE=" + filepath.Join(directory, "queue.json"),
 		"QUEUE_MAX=5", "SOCKET=" + socket, "READER_TOKEN=" + word,
@@ -95,7 +95,7 @@ func TestServeWillNotTakeASocketThatIsAnswering(t *testing.T) {
 		}
 	}()
 	code, _, errs := exec(t, []string{"serve"}, environ, "")
-	if code != 1 || errs == "" {
+	if code != 1 || !strings.Contains(errs, "another service") {
 		t.Fatalf("code %d, errs %q", code, errs)
 	}
 }
@@ -106,7 +106,7 @@ func TestServeWillNotReplaceAFileThatIsNoSocket(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	code, _, errs := exec(t, []string{"serve"}, environ, "")
-	if code != 1 || errs == "" {
+	if code != 1 || !strings.Contains(errs, "not a socket") {
 		t.Fatalf("code %d, errs %q", code, errs)
 	}
 }
@@ -114,7 +114,7 @@ func TestServeWillNotReplaceAFileThatIsNoSocket(t *testing.T) {
 func TestFetchThatCannotReachTheServerSaysSoWithoutTheWords(t *testing.T) {
 	environ, _ := hostEnv(t)
 	code, out, errs := exec(t, []string{"fetch"}, environ, "")
-	if code != 1 || out != "" || errs == "" || strings.Contains(errs, word) {
+	if code != 1 || out != "" || !strings.Contains(errs, "fetch: connect") || strings.Contains(errs, word) {
 		t.Fatalf("code %d, out %q, errs %q", code, out, errs)
 	}
 }
