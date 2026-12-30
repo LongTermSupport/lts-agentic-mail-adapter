@@ -31,7 +31,7 @@ func hostEnv(t *testing.T) (environ []string, socket string) {
 		"IMAP_HOST=127.0.0.1", "IMAP_PORT=1", "IMAP_TLS_NAME=mail.example.org",
 		"IMAP_USER=team@example.org", "IMAP_PASSWORD=" + word, "IMAP_MAILBOX=INBOX",
 		"INBOX_ID=team", "MAX_MESSAGE_BYTES=1000",
-		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=4","BUDGET_RESERVE=0",
+		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=4", "BUDGET_RESERVE=0",
 		"BUDGET_STATE_FILE=" + filepath.Join(directory, "budget.json"),
 		"QUEUE_FILE=" + filepath.Join(directory, "queue.json"),
 		"QUEUE_MAX=5", "SOCKET=" + socket, "READER_TOKEN=" + word,
