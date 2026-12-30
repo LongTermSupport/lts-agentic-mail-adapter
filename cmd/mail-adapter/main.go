@@ -18,7 +18,10 @@ import (
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/readermcp"
 )
 
-const usage = "usage: mail-adapter reader-mcp | serve | fetch"
+const usage = "usage: mail-adapter reader-mcp | serve | fetch | version"
+
+// version is the release's tag, set by the release build.
+var version = "unreleased"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr))
@@ -41,6 +44,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 		err = serve(ctx, environ, func(problem error) { report(stderr, 1, problem) }, func() {})
 	case "fetch":
 		err = fetchMail(ctx, environ, stdout)
+	case "version":
+		_, err = fmt.Fprintln(stdout, version)
 	default:
 		return report(stderr, 2, errors.New(usage))
 	}

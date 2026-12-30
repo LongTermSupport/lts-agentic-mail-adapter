@@ -27,6 +27,13 @@ func TestReaderMCPServesTheTwoTools(t *testing.T) {
 	}
 }
 
+func TestVersionNeedsNoConfiguration(t *testing.T) {
+	code, out, errs := exec(t, []string{"version"}, nil, "")
+	if code != 0 || out != version+"\n" || errs != "" {
+		t.Fatalf("code %d, out %q, errs %q", code, out, errs)
+	}
+}
+
 func TestAnythingElseIsAUsageError(t *testing.T) {
 	for _, args := range [][]string{nil, {"serve-everything"}, {"reader-mcp", "extra"}} {
 		code, out, errs := exec(t, args, env(), "")
