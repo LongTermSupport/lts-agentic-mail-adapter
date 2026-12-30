@@ -1,0 +1,64 @@
+# Claude Code Hooks Daemon
+.claude/hooks-daemon/
+.CLAUDE.md.pre-inject
+.claude/worktrees/
+.claude/scheduled_tasks.lock
+
+# Secrets, environment files, keys and certificates: supplied at deploy time, never committed
+*.secret*
+.env
+.env.*
+*.env
+!.env.dist
+!.claude/ccy/ccy.env
+!.claude/hooks-daemon.env
+.netrc
+credentials.json
+token.json
+.vault-pass*
+*.vault-password
+*vault_pass*
+*.pem
+*.key
+*.crt
+*.cer
+*.csr
+*.der
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.gpg
+*.asc
+id_rsa
+id_rsa*
+id_ed25519
+id_ed25519*
+id_ecdsa*
+
+# Claude Code settings belonging to one checkout
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Raw mail: a message as received is never committed
+*.[Ee][Mm][Ll]
+*.[Mm][Bb][Oo][Xx]
+*.[Mm][Ss][Gg]
+/mail/
+/[Mm]aildir/
+
+# Build output
+/bin/
+/dist/
+*.test
+*.out
+*.cover
+/cover/
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
