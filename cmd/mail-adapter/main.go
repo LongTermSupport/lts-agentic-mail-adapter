@@ -45,7 +45,7 @@ func readerMCP(ctx context.Context, environ []string, stdin io.Reader, stdout io
 	if err != nil {
 		return err
 	}
-	client, err := adapterclient.New(settings.Socket,settings.Token.Reveal())
+	client, err := adapterclient.New(settings.Socket, settings.Token.Reveal())
 	if err != nil {
 		return err
 	}

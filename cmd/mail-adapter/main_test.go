@@ -38,9 +38,9 @@ func TestAnythingElseIsAUsageError(t *testing.T) {
 
 func TestABadConfigurationStopsTheStartWithoutItsValues(t *testing.T) {
 	for name, environ := range map[string][]string{
-		"nothing":                 nil,
-		"a mailbox setting":       append(env(), "MAIL_ADAPTER_IMAP_USER=zzvalue"),
-		"a relative socket path":  {"MAIL_ADAPTER_SOCKET=zzvalue.sock", "MAIL_ADAPTER_READER_TOKEN=x"},
+		"nothing":                nil,
+		"a mailbox setting":      append(env(), "MAIL_ADAPTER_IMAP_USER=zzvalue"),
+		"a relative socket path": {"MAIL_ADAPTER_SOCKET=zzvalue.sock", "MAIL_ADAPTER_READER_TOKEN=x"},
 	} {
 		code, out, errs := exec(t, []string{"reader-mcp"}, environ, list)
 		if code != 1 || out != "" || errs == "" || strings.Contains(errs, "zzvalue") {
