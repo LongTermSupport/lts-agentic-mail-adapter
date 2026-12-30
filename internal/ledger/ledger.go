@@ -71,6 +71,8 @@ const (
 	kindAttempt = "attempt"
 	kindSent    = "sent"
 	kindEnded   = "ended"
+	// header is the first line of every ledger, so that no other file is taken for one.
+	header = `{"v":1,"kind":"ledger"}` + "\n"
 )
 
 type record struct {
@@ -116,7 +118,8 @@ func Create(path string) error {
 	if err != nil {
 		return fmt.Errorf("ledger: %w", err)
 	}
-	if err := errors.Join(f.Sync(), f.Close(), syncDir(filepath.Dir(path))); err != nil {
+	_, writeErr := f.WriteString(header)
+	if err := errors.Join(writeErr, f.Sync(), f.Close(), syncDir(filepath.Dir(path))); err != nil {
 		return fmt.Errorf("ledger: %w", err)
 	}
 	return nil
@@ -167,6 +170,10 @@ func (l *Ledger) load(path string) error {
 	if err != nil {
 		return err
 	}
+	// Checked before anything is written: a wrong path must not change the file it names.
+	if !bytes.HasPrefix(data, []byte(header)) {
+		return errors.New("it is not a ledger")
+	}
 	whole := bytes.LastIndexByte(data, '\n') + 1
 	if whole < len(data) {
 		if err := l.file.Truncate(int64(whole)); err != nil {
@@ -176,8 +183,8 @@ func (l *Ledger) load(path string) error {
 			return err
 		}
 	}
-	n := 0
-	for line := range bytes.Lines(data[:whole]) {
+	n := 1
+	for line := range bytes.Lines(data[len(header):whole]) {
 		n++
 		if err := l.replay(line); err != nil {
 			return fmt.Errorf("line %d: %w", n, err)
@@ -265,7 +272,10 @@ func (l *Ledger) apply(r record) {
 		s.sent = true
 		delete(l.running, r.Request)
 	case kindEnded:
-		s.last = r.At
+		// A clock that stepped back does not move the end before the start.
+		if r.At.After(s.last) {
+			s.last = r.At
+		}
 		delete(l.running, r.Request)
 	default:
 		s.last = r.At
@@ -396,7 +406,8 @@ func (l *Ledger) State(requestID string) (State, error) {
 	return StateUnresolved, nil
 }
 
-// Close releases the ledger.
+// Close releases the ledger. Call it only when no submission is running: the next Open takes
+// an attempt with no end for one that was cut off.
 func (l *Ledger) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

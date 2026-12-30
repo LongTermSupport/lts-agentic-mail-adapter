@@ -190,6 +190,33 @@ func TestAnAttemptACrashCutOffEndsWhenTheLedgerIsNextOpened(t *testing.T) {
 	begin(t, l, again)
 }
 
+func TestAClockSteppingBackDoesNotMoveAnAttemptsEndEarlier(t *testing.T) {
+	l := open(t, filepath.Join(t.TempDir(), "ledger"))
+	defer closeIt(t, l)
+	begin(t, l, approved("$r", "$a1", t0))
+	if err := l.Ended("$r", t0.Add(-time.Hour)); err != nil {
+		t.Fatalf("Ended: %v", err)
+	}
+	again := Attempt{RequestID: "$r", ApprovalID: "$a2", ApprovedAt: t0.Add(-time.Second), Hash: "h", At: t0.Add(time.Hour)}
+	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
+		t.Errorf("an approval given before the attempt began: %v", err)
+	}
+}
+
+func TestAFileThatIsNoLedgerIsLeftAsItIs(t *testing.T) {
+	for name, text := range map[string]string{"empty": "", "a line cut short": "something else"} {
+		path := filepath.Join(t.TempDir(), "file")
+		appendRaw(t, path, text)
+		if l, err := Open(path, t0); err == nil {
+			t.Errorf("%s: it opened", name)
+			closeIt(t, l)
+		}
+		if after, err := os.ReadFile(path); err != nil || string(after) != text {
+			t.Errorf("%s: now %q, %v", name, after, err)
+		}
+	}
+}
+
 func TestOnlyCreateMakesALedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ledger")
 	if _, err := Open(path, t0); err == nil {
@@ -294,14 +321,14 @@ func TestADamagedLedgerDoesNotOpen(t *testing.T) {
 		"damage before good lines": "rubbish\n" + good,
 	} {
 		path := filepath.Join(t.TempDir(), "ledger")
-		appendRaw(t, path, text)
+		appendRaw(t, path, header+text)
 		if l, err := Open(path, t0); err == nil {
 			t.Errorf("%s: the ledger opened", name)
 			closeIt(t, l)
 		}
 	}
 	path := filepath.Join(t.TempDir(), "ledger")
-	appendRaw(t, path, good)
+	appendRaw(t, path, header+good)
 	closeIt(t, open(t, path))
 }
 
