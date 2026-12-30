@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -35,7 +36,7 @@ type wallClock struct{}
 func (wallClock) Now() time.Time { return time.Now() }
 
 // serve answers the reader on the socket until ctx ends. ready is called once it listens.
-func serve(ctx context.Context, environ []string, report func(error), ready func()) error {
+func serve(ctx context.Context, environ []string, report func(error), ready func()) (err error) {
 	settings, err := config.Load(environ)
 	if err != nil {
 		return err
@@ -48,6 +49,12 @@ func serve(ctx context.Context, environ []string, report func(error), ready func
 	if err != nil {
 		return err
 	}
+	lock, err := claim(settings.Socket + ".lock")
+	if err != nil {
+		return err
+	}
+	// Closing releases the lock.
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	listener, err := listen(ctx, settings.Socket)
 	if err != nil {
 		return err
@@ -71,6 +78,19 @@ func serve(ctx context.Context, environ []string, report func(error), ready func
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
+}
+
+// claim takes the lock only one service can hold, so that two starting at once cannot
+// both clear the socket and then share the budget's file.
+func claim(path string) (*os.File, error) {
+	lock, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("socket: lock: %w", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return nil, errors.Join(fmt.Errorf("socket: another service holds the lock: %w", err), lock.Close())
+	}
+	return lock, nil
 }
 
 // listen opens the socket, clearing one an earlier run left. One that still answers, and
@@ -126,13 +146,16 @@ func fetchMail(ctx context.Context, environ []string, stdout io.Writer) (err err
 	if err := client.Login(ctx, settings.IMAPUser, settings.IMAPPassword.Reveal()); err != nil {
 		return err
 	}
+	var skipped []string
 	counted, err := fetch.Pass(ctx, client, fetch.FileStore{Path: settings.QueueFile}, fetch.Options{
 		Mailbox: settings.IMAPMailbox, MaxMessageBytes: settings.MaxMessageBytes, MaxQueued: settings.QueueMax,
+		// A person looks a mail up by its id; nothing of the mail is written.
+		OnSkip: func(id string) { skipped = append(skipped, id) },
 	})
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(stdout, "queued %d, skipped %d, full %t\n", counted.Queued, counted.Skipped, counted.Full); err != nil {
+	if _, err := fmt.Fprintf(stdout, "queued %d, skipped %d %v, full %t\n", counted.Queued, counted.Skipped, skipped, counted.Full); err != nil {
 		return fmt.Errorf("fetch: report: %w", err)
 	}
 	return client.Logout(ctx)

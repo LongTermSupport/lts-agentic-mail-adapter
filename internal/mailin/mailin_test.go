@@ -60,7 +60,7 @@ func TestEachAnswerIsPostedInOrderAsOneMarkedLineAndTakenOff(t *testing.T) {
 	if posted != 2 || err != nil || len(s.state.Answers) != 0 || !slices.Equal(r.ids, []string{"1-1", "1-2"}) {
 		t.Fatalf("posted %d, %v, left %d, ids %v", posted, err, len(s.state.Answers), r.ids)
 	}
-	want := Mark + ` {"mail":"1-1","kind":"notice","summary":"a <b> & c","facts":[]}`
+	want := Mark + ` {"mail":"1-1","kind":"notice","summary":"a ‹b› & c","facts":[]}`
 	if r.texts[0] != want {
 		t.Fatalf("text %q", r.texts[0])
 	}

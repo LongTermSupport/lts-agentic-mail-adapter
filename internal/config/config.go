@@ -28,7 +28,7 @@ const (
 	// maxSocketPath is the longest path a Unix socket address holds.
 	maxSocketPath = 107
 	// maxQueueCeiling is the most mails that may be configured to wait.
-	maxQueueCeiling = 10000
+	maxQueueCeiling = 1000
 )
 
 // Secret is a value that cannot be printed or marshalled: it is held in a closure, so

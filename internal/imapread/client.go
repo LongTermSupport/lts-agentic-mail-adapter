@@ -23,6 +23,11 @@ const (
 	maxLineBytes = 1 << 16
 	// maxResponseLines bounds the lines one command may be answered with.
 	maxResponseLines = 4096
+	// maxSearchBytes bounds the one line that lists a search's UIDs: room for some
+	// hundreds of thousands of waiting messages.
+	maxSearchBytes = 1 << 22
+	// maxDiscardBytes is the largest over-size message read past to keep the session.
+	maxDiscardBytes = 1 << 26
 )
 
 // Errors returned by this package; match with errors.Is.
@@ -91,7 +96,7 @@ func (c *Client) within(ctx context.Context, exchange func() error) (err error) 
 		if !stop() {
 			err = errors.Join(err, <-expired)
 		}
-		if err == nil || errors.Is(err, ErrRefused) || errors.Is(err, ErrGone) {
+		if err == nil || errors.Is(err, ErrRefused) || errors.Is(err, ErrGone) || errors.Is(err, ErrTooLarge) {
 			return
 		}
 		if cause := ctx.Err(); cause != nil {
@@ -104,12 +109,25 @@ func (c *Client) within(ctx context.Context, exchange func() error) (err error) 
 
 // line reads one CRLF line of at most maxLineBytes.
 func (c *Client) line() (string, error) {
-	raw, err := c.reader.ReadSlice('\n')
-	if errors.Is(err, bufio.ErrBufferFull) {
-		return "", fmt.Errorf("%w: line over %d bytes", ErrProtocol, maxLineBytes)
-	}
-	if err != nil {
-		return "", fmt.Errorf("imapread: read: %w", err)
+	return c.lineWithin(maxLineBytes)
+}
+
+// lineWithin reads one CRLF line of at most limit bytes.
+func (c *Client) lineWithin(limit int) (string, error) {
+	var raw []byte
+	for {
+		part, err := c.reader.ReadSlice('\n')
+		raw = append(raw, part...)
+		full := errors.Is(err, bufio.ErrBufferFull)
+		if len(raw) > limit || full && len(raw) == limit {
+			return "", fmt.Errorf("%w: line over %d bytes", ErrProtocol, limit)
+		}
+		if err == nil {
+			break
+		}
+		if !full {
+			return "", fmt.Errorf("imapread: read: %w", err)
+		}
 	}
 	line, found := strings.CutSuffix(string(raw), "\r\n")
 	if !found {
@@ -124,13 +142,18 @@ type untagged func(line string) error
 // command sends one command and feeds its untagged lines to each, up to the tagged
 // completion, whose text after OK it returns.
 func (c *Client) command(command string, each untagged) (string, error) {
+	return c.commandWithin(maxLineBytes, command, each)
+}
+
+// commandWithin is command with its own bound on the length of one line.
+func (c *Client) commandWithin(limit int, command string, each untagged) (string, error) {
 	c.next++
 	tag := "a" + strconv.Itoa(c.next)
 	if _, err := io.WriteString(c.conn, tag+" "+command+"\r\n"); err != nil {
 		return "", fmt.Errorf("imapread: write: %w", err)
 	}
 	for range maxResponseLines {
-		line, err := c.line()
+		line, err := c.lineWithin(limit)
 		if err != nil {
 			return "", err
 		}
@@ -235,7 +258,7 @@ func (c *Client) SearchAfter(ctx context.Context, after uint32) ([]uint32, error
 	var found []uint32
 	err := c.within(ctx, func() error {
 		from := strconv.FormatUint(uint64(after)+1, 10)
-		_, err := c.command("UID SEARCH UID "+from+":*", func(line string) error {
+		_, err := c.commandWithin(maxSearchBytes, "UID SEARCH UID "+from+":*", func(line string) error {
 			list, isSearch := strings.CutPrefix(line, "* SEARCH")
 			if !isSearch {
 				return noLiteral(line)
@@ -312,21 +335,30 @@ func (c *Client) size(uid uint32) (uint64, error) {
 
 func (c *Client) body(uid uint32, limit int) ([]byte, error) {
 	var body []byte
+	over := false
 	_, err := c.command("UID FETCH "+strconv.FormatUint(uint64(uid), 10)+" (BODY.PEEK[])", func(line string) error {
 		m := literalAtEnd.FindStringSubmatch(line)
 		if m == nil {
 			return nil
 		}
-		if body != nil || !strings.HasSuffix(strings.TrimSuffix(line, m[0]), "BODY[] ") {
+		if body != nil || over || !strings.HasSuffix(strings.TrimSuffix(line, m[0]), "BODY[] ") {
 			return fmt.Errorf("%w: unexpected literal", ErrProtocol)
 		}
 		n, err := strconv.Atoi(m[1])
-		if err != nil || n > limit {
-			return ErrTooLarge
+		if err != nil || n > max(limit, maxDiscardBytes) {
+			// Not ErrTooLarge: the stream is lost, not one message to pass over.
+			return fmt.Errorf("%w: literal over every bound", ErrProtocol)
 		}
-		body = make([]byte, n)
-		if _, err := io.ReadFull(c.reader, body); err != nil {
-			return fmt.Errorf("imapread: read: %w", err)
+		if n > limit {
+			over = true
+			if _, err := io.CopyN(io.Discard, c.reader, int64(n)); err != nil {
+				return fmt.Errorf("imapread: read: %w", err)
+			}
+		} else {
+			body = make([]byte, n)
+			if _, err := io.ReadFull(c.reader, body); err != nil {
+				return fmt.Errorf("imapread: read: %w", err)
+			}
 		}
 		rest, err := c.line()
 		if err != nil {
@@ -334,7 +366,11 @@ func (c *Client) body(uid uint32, limit int) ([]byte, error) {
 		}
 		return noLiteral(rest)
 	})
-	if err == nil && body == nil {
+	switch {
+	case err != nil:
+	case over:
+		err = ErrTooLarge
+	case body == nil:
 		err = ErrGone
 	}
 	return body, err

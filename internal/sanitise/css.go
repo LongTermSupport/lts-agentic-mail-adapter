@@ -34,20 +34,23 @@ func newHideSet() *hideSet {
 
 // squash lower-cases s, drops CSS comments and collapses every whitespace run to one space.
 func squash(s string) string {
-	s = asciiLower(s)
+	rest := asciiLower(s)
+	var out strings.Builder
 	for {
-		start := strings.Index(s, "/*")
+		start := strings.Index(rest, "/*")
 		if start < 0 {
+			out.WriteString(rest)
 			break
 		}
-		end := strings.Index(s[start+2:], "*/")
+		out.WriteString(rest[:start])
+		end := strings.Index(rest[start+2:], "*/")
 		if end < 0 {
-			s = s[:start]
 			break
 		}
-		s = s[:start] + " " + s[start+2+end+2:]
+		out.WriteByte(' ')
+		rest = rest[start+2+end+2:]
 	}
-	return strings.Join(strings.Fields(s), " ")
+	return strings.Join(strings.Fields(out.String()), " ")
 }
 
 // scan reads one style block and says whether it holds a rule that hides, or might hide, text.
@@ -229,11 +232,18 @@ func zeroCall(v, fn string, at []int) bool {
 		}
 		args := rest[i+len(fn):]
 		rest = args
-		if end := strings.IndexByte(args, ')'); end >= 0 {
+		// The arguments end at the bracket that closes the call or opens one inside
+		// it, so no stretch of v is read for more than one call.
+		end := strings.IndexAny(args, "()")
+		if end >= 0 {
 			args = args[:end]
 		}
 		if zeroArg(strings.Split(args, ","), at) {
 			return true
+		}
+		// With no bracket left there is no later call to judge.
+		if end < 0 {
+			return false
 		}
 	}
 }

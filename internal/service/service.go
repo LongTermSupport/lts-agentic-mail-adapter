@@ -68,12 +68,20 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 
 func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	var reply []byte
+	var givenUp []string
 	// Nothing to serve is not a failed change: the mails given up stay given up.
 	err := h.Store.Update(func(state *fetch.State) error {
 		var err error
+		givenUp = giveUp(state)
 		reply, err = h.take(state)
 		return err
 	})
+	if err == nil {
+		// Named so that a person can look for it; nothing of the mail is said.
+		for _, id := range givenUp {
+			h.Report(fmt.Errorf("service: mail %s given up: never answered", id))
+		}
+	}
 	switch {
 	case err != nil:
 		h.fail(w, err)
@@ -87,11 +95,21 @@ func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
+// giveUp takes off the mails served as often as they may be, and returns their ids.
+func giveUp(state *fetch.State) (ids []string) {
+	state.Items = slices.DeleteFunc(state.Items, func(i fetch.Item) bool {
+		if i.Served < maxServings {
+			return false
+		}
+		ids = append(ids, i.ID)
+		return true
+	})
+	state.Dropped += len(ids)
+	return ids
+}
+
 // take marks the oldest mail served and returns the reply holding it, nil for none.
 func (h *handler) take(state *fetch.State) ([]byte, error) {
-	before := len(state.Items)
-	state.Items = slices.DeleteFunc(state.Items, func(i fetch.Item) bool { return i.Served >= maxServings })
-	state.Dropped += before - len(state.Items)
 	if len(state.Items) == 0 || len(state.Answers) >= h.MaxAnswers {
 		return nil, nil
 	}

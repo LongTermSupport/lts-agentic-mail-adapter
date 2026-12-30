@@ -140,11 +140,14 @@ func (c *Client) Answer(ctx context.Context, result proxy.Result) error {
 	for _, f := range result.Facts {
 		a.Facts = append(a.Facts, fact{Key: f.Key, Value: f.Value})
 	}
-	body, err := json.Marshal(a)
-	if err != nil {
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	// Escaping <, > and & would grow a checked answer past the service's size bound.
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(a); err != nil {
 		return fmt.Errorf("adapterclient: encode: %w", err)
 	}
-	status, _, err := c.call(ctx, http.MethodPost, "v1/answer", body)
+	status, _, err := c.call(ctx, http.MethodPost, "v1/answer", bytes.TrimSuffix(body.Bytes(), []byte("\n")))
 	if err != nil {
 		return err
 	}

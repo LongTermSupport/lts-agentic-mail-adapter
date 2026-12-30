@@ -57,6 +57,8 @@ type Options struct {
 	Mailbox         string
 	MaxMessageBytes int
 	MaxQueued       int
+	// OnSkip, when set, is told the id of each mail passed over for good.
+	OnSkip func(id string)
 }
 
 // Report counts what one pass did; Full means mail was left for want of room.
@@ -114,6 +116,9 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 			report.Queued++
 		} else {
 			report.Skipped++
+			if o.OnSkip != nil {
+				o.OnSkip(fmt.Sprintf("%d-%d", opened.UIDValidity, uid))
+			}
 		}
 	}
 	return report, nil
