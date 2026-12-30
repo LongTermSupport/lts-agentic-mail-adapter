@@ -167,6 +167,10 @@ func TestAMailNeverAnsweredIsDroppedAfterItsServings(t *testing.T) {
 	if got := r.next(); !strings.HasPrefix(got.body, `{"id":"b"`) || r.store.state.Dropped != 1 {
 		t.Fatalf("%+v, dropped %d", got, r.store.state.Dropped)
 	}
+	// A mail given up is named, so a person can look for it.
+	if len(r.failures) != 1 || !strings.Contains(r.failures[0].Error(), "mail a ") {
+		t.Fatalf("reported %v", r.failures)
+	}
 }
 
 func TestDroppingTheLastMailIsKept(t *testing.T) {

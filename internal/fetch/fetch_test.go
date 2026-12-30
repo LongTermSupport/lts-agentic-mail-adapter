@@ -101,8 +101,14 @@ func TestAMailThatCannotBeJudgedIsSkippedForGood(t *testing.T) {
 		fail:     map[uint32]error{3: imapread.ErrTooLarge, 4: imapread.ErrGone},
 	}
 	s := &store{}
-	if got := pass(t, box, s, options); got != (Report{Queued: 1, Skipped: 4}) || s.state.LastUID != 5 {
+	var named []string
+	o := options
+	o.OnSkip = func(id string) { named = append(named, id) }
+	if got := pass(t, box, s, o); got != (Report{Queued: 1, Skipped: 4}) || s.state.LastUID != 5 {
 		t.Fatalf("report %+v, last %d", got, s.state.LastUID)
+	}
+	if want := []string{"7-1", "7-2", "7-3", "7-4"}; !slices.Equal(named, want) {
+		t.Fatalf("named %q", named)
 	}
 }
 

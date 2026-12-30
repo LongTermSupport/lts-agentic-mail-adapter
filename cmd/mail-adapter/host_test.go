@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/adapterclient"
 )
@@ -97,6 +99,28 @@ func TestServeWillNotTakeASocketThatIsAnswering(t *testing.T) {
 	code, _, errs := exec(t, []string{"serve"}, environ, "")
 	if code != 1 || !strings.Contains(errs, "another service") {
 		t.Fatalf("code %d, errs %q", code, errs)
+	}
+}
+
+func TestServeWillNotStartBesideOneThatHoldsTheLock(t *testing.T) {
+	environ, socket := hostEnv(t)
+	lock, err := os.OpenFile(socket+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("OpenFile: %v", err)
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatalf("Flock: %v", err)
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	err = serve(ctx, environ, func(err error) { t.Log(err) }, func() {})
+	if err == nil || !strings.Contains(err.Error(), "another service") {
+		t.Fatalf("serve: %v", err)
 	}
 }
 

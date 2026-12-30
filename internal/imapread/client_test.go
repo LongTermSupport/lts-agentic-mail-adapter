@@ -189,8 +189,37 @@ func TestFetchRefusesABodyOverTheBoundWhateverTheSizeSaid(t *testing.T) {
 		ok("UID FETCH 7 (RFC822.SIZE)", "* 1 FETCH (UID 7 RFC822.SIZE 3)\r\n"),
 		ok("UID FETCH 7 (BODY.PEEK[])", "* 1 FETCH (UID 7 BODY[] {999999999}\r\n"),
 	)
+	// Too much to read past, so the session is lost; it must not read as one large mail.
+	_, err := c.Fetch(context.Background(), 7, 1024)
+	if !errors.Is(err, ErrProtocol) || errors.Is(err, ErrTooLarge) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAnUnderReportedSizeCostsOnlyThatMessage(t *testing.T) {
+	c := fake(t,
+		ok("UID FETCH 7 (RFC822.SIZE)", "* 1 FETCH (UID 7 RFC822.SIZE 3)\r\n"),
+		ok("UID FETCH 7 (BODY.PEEK[])", "* 1 FETCH (UID 7 BODY[] "+literal(strings.Repeat("x", 2000))+")\r\n"),
+		ok("LOGOUT", ""),
+	)
 	if _, err := c.Fetch(context.Background(), 7, 1024); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("got %v", err)
+	}
+	if err := c.Logout(context.Background()); err != nil {
+		t.Fatalf("the session after it: %v", err)
+	}
+}
+
+func TestSearchAfterTakesALargeBacklog(t *testing.T) {
+	var line strings.Builder
+	line.WriteString("* SEARCH")
+	for uid := range 20000 {
+		line.WriteString(" " + strconv.Itoa(1000000+uid))
+	}
+	c := fake(t, ok("UID SEARCH UID 1:*", line.String()+"\r\n"))
+	got, err := c.SearchAfter(context.Background(), 0)
+	if err != nil || len(got) != 20000 {
+		t.Fatalf("got %d, %v", len(got), err)
 	}
 }
 

@@ -91,7 +91,7 @@ func TestBadValuesNameTheVariableAndNotTheValue(t *testing.T) {
 		"MAIL_ADAPTER_BUDGET_RESERVE":           {"zzvalue", "-1"},
 		"MAIL_ADAPTER_BUDGET_STATE_FILE":        {"", "zzvalue.json"},
 		"MAIL_ADAPTER_QUEUE_FILE":               {"", "zzvalue.json"},
-		"MAIL_ADAPTER_QUEUE_MAX":                {"", "zzvalue", "0", "1000000"},
+		"MAIL_ADAPTER_QUEUE_MAX":                {"", "zzvalue", "0", "1001", "1000000"},
 		"MAIL_ADAPTER_SOCKET":                   {"", "zzvalue.sock", "/zzvalue" + strings.Repeat("x", maxSocketPath)},
 		"MAIL_ADAPTER_READER_TOKEN":             {"", "zzvalue\n"},
 	}

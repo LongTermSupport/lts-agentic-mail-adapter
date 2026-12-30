@@ -107,6 +107,22 @@ func TestNextReadsTheMailAndAnswerNamesIt(t *testing.T) {
 	}
 }
 
+func TestAnAnswerIsSentNoLargerThanItWasChecked(t *testing.T) {
+	s := &service{status: http.StatusOK, body: `{"id":"m-1","mail":{}}`}
+	c := against(t, s)
+	ctx := context.Background()
+	if _, _, err := c.Next(ctx); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	s.status, s.body = http.StatusNoContent, ""
+	if err := c.Answer(ctx, proxy.Result{Summary: "<a> & <b>", Kind: proxy.KindNotice}); err != nil {
+		t.Fatalf("Answer: %v", err)
+	}
+	if !strings.Contains(s.requests[1], `"summary":"<a> & <b>"`) {
+		t.Fatalf("sent %q", s.requests[1])
+	}
+}
+
 func TestNoContentMeansNoMail(t *testing.T) {
 	_, found, err := against(t, &service{status: http.StatusNoContent}).Next(context.Background())
 	if found || err != nil {
