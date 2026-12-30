@@ -4,6 +4,7 @@
 package service
 
 import (
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -25,10 +26,7 @@ const (
 	maxAnswerBytes = proxy.MaxRawBytes + 256
 )
 
-var (
-	errNothing = errors.New("service: nothing to serve")
-	errUnasked = errors.New("service: no served mail has that id")
-)
+var errUnasked = errors.New("service: no served mail has that id")
 
 // Budget allows or refuses one reader job; *budget.Persisted is one.
 type Budget interface {
@@ -70,16 +68,17 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 
 func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	var reply []byte
+	// Nothing to serve is not a failed change: the mails given up stay given up.
 	err := h.Store.Update(func(state *fetch.State) error {
 		var err error
 		reply, err = h.take(state)
 		return err
 	})
 	switch {
-	case errors.Is(err, errNothing):
-		w.WriteHeader(http.StatusNoContent)
 	case err != nil:
 		h.fail(w, err)
+	case reply == nil:
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		if _, err := w.Write(reply); err != nil {
@@ -88,20 +87,20 @@ func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	}
 }
 
-// take marks the oldest mail served and returns the reply holding it.
+// take marks the oldest mail served and returns the reply holding it, nil for none.
 func (h *handler) take(state *fetch.State) ([]byte, error) {
 	before := len(state.Items)
 	state.Items = slices.DeleteFunc(state.Items, func(i fetch.Item) bool { return i.Served >= maxServings })
 	state.Dropped += before - len(state.Items)
 	if len(state.Items) == 0 || len(state.Answers) >= h.MaxAnswers {
-		return nil, errNothing
+		return nil, nil
 	}
 	decision, err := h.Budget.Take(h.Inbox)
 	if err != nil {
 		return nil, fmt.Errorf("service: budget: %w", err)
 	}
 	if !decision.Allowed {
-		return nil, errNothing
+		return nil, nil
 	}
 	state.Items[0].Served++
 	reply, err := json.Marshal(map[string]any{"id": state.Items[0].ID, "mail": state.Items[0].Mail})
@@ -142,14 +141,46 @@ func readAnswer(body io.Reader) (id string, result proxy.Result, ok bool) {
 	if err != nil || len(raw) > maxAnswerBytes {
 		return "", result, false
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields["id"], &id) != nil || id == "" {
+	id, rest, ok := splitID(raw)
+	if !ok {
 		return "", result, false
 	}
-	delete(fields, "id")
-	rest, err := json.Marshal(fields)
-	if err == nil {
-		result, err = proxy.Parse(rest)
-	}
+	result, err = proxy.Parse(rest)
 	return id, result, err == nil
+}
+
+// splitID takes the id out of an object and leaves the other values byte for byte, so
+// that the parser judges what was sent. A name used twice is refused.
+func splitID(raw []byte) (id string, rest []byte, ok bool) {
+	if !json.Valid(raw) {
+		return "", nil, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return "", nil, false
+	}
+	seen := map[string]bool{}
+	var members [][]byte
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, isName := token.(string)
+		var value json.RawMessage
+		if err != nil || !isName || seen[name] || decoder.Decode(&value) != nil {
+			return "", nil, false
+		}
+		seen[name] = true
+		if name == "id" {
+			if json.Unmarshal(value, &id) != nil {
+				return "", nil, false
+			}
+			continue
+		}
+		quoted, err := json.Marshal(name)
+		if err != nil {
+			return "", nil, false
+		}
+		members = append(members, slices.Concat(quoted, []byte(":"), value))
+	}
+	rest = slices.Concat([]byte("{"), bytes.Join(members, []byte(",")), []byte("}"))
+	return id, rest, id != ""
 }

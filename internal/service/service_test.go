@@ -169,6 +169,32 @@ func TestAMailNeverAnsweredIsDroppedAfterItsServings(t *testing.T) {
 	}
 }
 
+func TestDroppingTheLastMailIsKept(t *testing.T) {
+	r := newRig("a")
+	r.store.state.Items[0].Served = maxServings
+	if got := r.next(); got != nothing {
+		t.Fatalf("%+v", got)
+	}
+	if len(r.store.state.Items) != 0 || r.store.state.Dropped != 1 {
+		t.Fatalf("state %+v", r.store.state)
+	}
+}
+
+func TestARepeatedNameIsRefused(t *testing.T) {
+	r := newRig("a")
+	if got := r.next(); got.code != http.StatusOK {
+		t.Fatalf("next: %+v", got)
+	}
+	for _, body := range []string{
+		`{"id":"b","id":"a","summary":"s","kind":"notice","facts":[]}`,
+		`{"id":"a","summary":"x","summary":"s","kind":"notice","facts":[]}`,
+	} {
+		if code := r.answer(body); code != http.StatusBadRequest {
+			t.Errorf("%q: %d", body, code)
+		}
+	}
+}
+
 func TestAFailureIsReportedAndSaysNothing(t *testing.T) {
 	r := newRig("a")
 	r.spend.err = errors.New("secretword")

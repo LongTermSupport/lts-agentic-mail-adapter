@@ -83,6 +83,23 @@ func TestServeListensOnTheSocketUntilStopped(t *testing.T) {
 	}
 }
 
+func TestServeWillNotTakeASocketThatIsAnswering(t *testing.T) {
+	environ, socket := hostEnv(t)
+	other, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer func() {
+		if err := other.Close(); err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	}()
+	code, _, errs := exec(t, []string{"serve"}, environ, "")
+	if code != 1 || errs == "" {
+		t.Fatalf("code %d, errs %q", code, errs)
+	}
+}
+
 func TestServeWillNotReplaceAFileThatIsNoSocket(t *testing.T) {
 	environ, socket := hostEnv(t)
 	if err := os.WriteFile(socket, []byte("kept"), 0o600); err != nil {

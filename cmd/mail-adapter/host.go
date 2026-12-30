@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/budget"
@@ -72,8 +73,8 @@ func serve(ctx context.Context, environ []string, report func(error), ready func
 	return nil
 }
 
-// listen opens the socket, clearing one an earlier run left. Anything else at the path
-// is left where it is.
+// listen opens the socket, clearing one an earlier run left. One that still answers, and
+// anything else at the path, is left where it is: two services would share the files.
 func listen(ctx context.Context, path string) (net.Listener, error) {
 	info, err := os.Lstat(path)
 	switch {
@@ -83,6 +84,13 @@ func listen(ctx context.Context, path string) (net.Listener, error) {
 	case info.Mode()&fs.ModeSocket == 0:
 		return nil, errors.New("socket: something that is not a socket is at the path")
 	default:
+		conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+		if err == nil {
+			return nil, errors.Join(errors.New("socket: another service is answering at the path"), conn.Close())
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, fmt.Errorf("socket: %w", err)
+		}
 		if err := os.Remove(path); err != nil {
 			return nil, fmt.Errorf("socket: %w", err)
 		}
