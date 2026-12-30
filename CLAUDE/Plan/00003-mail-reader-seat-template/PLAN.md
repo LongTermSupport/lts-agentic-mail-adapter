@@ -1,6 +1,6 @@
 # Plan 00003: mail reader seat template
 
-**Status**: Not Started
+**Status**: In Progress
 **Created**: 2026-12-30
 **Owner**: the adapter worker
 **Priority**: High
@@ -69,6 +69,13 @@ rule is not a security boundary, and an answer passed to a command goes through 
 - To verify on the pinned version, not assumed: that `@path`, `!command` and `/command` in a tool result,
   and in a team delivery, do nothing.
 
+### Every mail is marked TOTALLY UNTRUSTED
+
+Owner's rule: the program itself marks each mail's content, unmistakably, as TOTALLY UNTRUSTED. The mark
+is part of the `mail_next` result, not an instruction kept in `CLAUDE.md`: a line before and after the
+content, each carrying a random value made for that result, so no mail can write the closing line itself.
+A test feeds mail that imitates the mark and checks that all of it stays inside.
+
 ### One mail cannot steer the next
 
 - The MCP server serves one mail per process, then answers "none" until it is restarted. This is
@@ -78,8 +85,11 @@ rule is not a security boundary, and an answer passed to a command goes through 
 
 ### The adapter holds the mailbox
 
-The reader's MCP server is a client of the adapter over one network address. The mailbox credential
-stays with the adapter, on the adapter's host.
+The reader's MCP server is a client of the adapter over one network address. The mailbox password lives
+only in the environment of the adapter service on the adapter's host
+(`MAIL_ADAPTER_IMAP_PASSWORD`, supplied at deploy time). It is in no repository, no file or environment
+of the reader's container, no argument of the MCP server and no tool result, so the model cannot read
+it.
 
 ## What the template holds
 
@@ -108,17 +118,18 @@ which tools exist. The hooks daemon is built into the image: the seat has no way
 - The MCP server, the pull queue it reads, and the posting client.
 - A queue in place of the `proxy.Runner` seam.
 
-## Open decisions
+## Decisions
 
-- How the reader is woken if it takes no delivery at all: a session started by ccy when the adapter says
-  mail is waiting, which needs no teamchat change.
-- Whether a human may message the reader seat. Recommended: no.
+- Two MCP tools and no shell.
+- The reader is woken with no team message text: ccy starts its session when the adapter says mail is
+  waiting.
+- No human sends messages to the reader seat.
 
 ## Tasks
 
 ### Phase 1: agree
 
-- [ ] ⬜ **Task 1.1**: coordinator's word on the design, the names and the open decisions.
+- [x] ✅ **Task 1.1**: coordinator's word on the design, the names and the open decisions.
 - [ ] ⬜ **Task 1.2**: ccy and teamchat answer their lists.
 - [ ] ⬜ **Task 1.3**: a security review of this design.
 
@@ -144,6 +155,8 @@ which tools exist. The hooks daemon is built into the image: the seat has no way
 - [ ] A hostile mail asking for a command, a file or a message gets refusals, and only the closed answer
   leaves the seat.
 - [ ] Text from one mail is not available when the next is read.
+- [ ] Every `mail_next` result marks the mail's content as TOTALLY UNTRUSTED, and a test shows that no
+  mail can end that mark.
 
 ## Delivery & Milestones
 

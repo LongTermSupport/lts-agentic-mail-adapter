@@ -11,7 +11,7 @@ folder (e.g. `00001-feature-name/`) with a `PLAN.md` file.
 ## Active Plans
 
 - [00001: The mail adapter](00001-mail-adapter/PLAN.md) - Not Started
-- [00003: Mail reader seat template](00003-mail-reader-seat-template/PLAN.md) - Not Started
+- [00003: Mail reader seat template](00003-mail-reader-seat-template/PLAN.md) - In Progress
 
 ## Completed Plans
 
