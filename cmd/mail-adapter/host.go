@@ -207,7 +207,7 @@ func fetchMail(ctx context.Context, environ []string, stdout io.Writer) (err err
 	})
 	// Written even when the pass failed: a mail passed over is not read again, so this is
 	// the one time it is named.
-	_, printErr := fmt.Fprintf(stdout, "queued %d, skipped %d %v, full %t\n", counted.Queued, counted.Skipped, skipped, counted.Full)
+	_, printErr := fmt.Fprintf(stdout, "queued %d, skipped %d %v, full %t, left as old %d\n", counted.Queued, counted.Skipped, skipped, counted.Full, counted.Old)
 	if printErr != nil {
 		printErr = fmt.Errorf("fetch: report: %w", printErr)
 	}

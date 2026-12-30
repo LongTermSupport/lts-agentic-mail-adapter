@@ -42,6 +42,23 @@ func TestWhatIsChangedIsKeptAndPrivate(t *testing.T) {
 	}
 }
 
+// A directory its group may write is shared by the programs' users, and so are the files.
+func TestInAGroupsDirectoryTheFilesAreTheGroupsToo(t *testing.T) {
+	s := queueFile(t)
+	if err := os.Chmod(filepath.Dir(s.Path), 0o770); err != nil {
+		t.Fatalf("Chmod: %v", err)
+	}
+	for _, last := range []uint32{1, 2} {
+		update(t, s, func(state *State) { state.LastUID = last })
+		for _, path := range []string{s.Path, s.Path + ".lock"} {
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm() != 0o660 {
+				t.Fatalf("%s: mode %v, %v", path, info, err)
+			}
+		}
+	}
+}
+
 func TestAFailedChangeWritesNothing(t *testing.T) {
 	s := queueFile(t)
 	broken := errors.New("broken")

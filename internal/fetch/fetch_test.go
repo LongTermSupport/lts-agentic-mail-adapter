@@ -83,9 +83,34 @@ func subjects(s *store) []string {
 	return out
 }
 
+// begun is a queue whose first pass has been made, when the mailbox was empty.
+func begun() *store { return &store{state: State{UIDValidity: 7}} }
+
+func TestTheFirstPassLeavesTheMailThatWasThereAlready(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{3: mail("old"), 8: mail("older")}}
+	s := &store{}
+	if got := pass(t, box, s, options); got != (Report{Old: 2}) || len(s.state.Items) != 0 || s.state.LastUID != 8 || s.state.UIDValidity != 7 {
+		t.Fatalf("report %+v, state %+v", got, s.state)
+	}
+	box.mails[9] = mail("new")
+	if got := pass(t, box, s, options); got != (Report{Queued: 1}) || !slices.Equal(subjects(s), []string{"7-9 new"}) {
+		t.Fatalf("report %+v, queue %q", got, subjects(s))
+	}
+}
+
+func TestAFirstPassOverAnEmptyMailboxIsStillTheFirst(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{}}
+	s := &store{}
+	pass(t, box, s, options)
+	box.mails[1] = mail("new")
+	if got := pass(t, box, s, options); got != (Report{Queued: 1}) {
+		t.Fatalf("report %+v", got)
+	}
+}
+
 func TestNewMailIsQueuedOnceInOrder(t *testing.T) {
 	box := &mailbox{validity: 7, mails: map[uint32]string{3: mail("two"), 1: mail("one")}}
-	s := &store{}
+	s := begun()
 	if got := pass(t, box, s, options); got != (Report{Queued: 2}) || box.examined != "INBOX" {
 		t.Fatalf("report %+v", got)
 	}
@@ -104,7 +129,7 @@ func TestAMailThatCannotBeJudgedIsSkippedForGood(t *testing.T) {
 		mails:    map[uint32]string{1: "no colon here\r\n\r\n", 2: "Subject: no sender\r\n\r\nx\r\n", 3: "", 4: "", 5: mail("good")},
 		fail:     map[uint32]error{3: imapread.ErrTooLarge, 4: imapread.ErrGone},
 	}
-	s := &store{}
+	s := begun()
 	var named []string
 	o := options
 	o.OnSkip = func(id string) { named = append(named, id) }
@@ -121,7 +146,7 @@ func TestABareCROrLFCarriesNoVerdict(t *testing.T) {
 		1: "From: a@example.org\r\nSubject: s\rX-Spam-Status: No\r\n\r\nx\r\n",
 		2: "From: a@example.org\r\nSubject: s\nX-Spam-Status: No\r\n\r\nx\r\n",
 	}}
-	s := &store{}
+	s := begun()
 	pass(t, box, s, options)
 	for _, item := range s.state.Items {
 		for header := range item.Mail.Headers {
@@ -134,7 +159,7 @@ func TestABareCROrLFCarriesNoVerdict(t *testing.T) {
 
 func TestAFullQueueLeavesTheRestInTheMailbox(t *testing.T) {
 	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one"), 2: mail("two")}}
-	s := &store{}
+	s := begun()
 	o := options
 	o.MaxQueued = 1
 	if got := pass(t, box, s, o); got != (Report{Queued: 1, Full: true}) || s.state.LastUID != 1 {
@@ -145,11 +170,12 @@ func TestAFullQueueLeavesTheRestInTheMailbox(t *testing.T) {
 func TestAFailureKeepsWhatWasDoneAndNothingMore(t *testing.T) {
 	broken := errors.New("broken")
 	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one"), 2: mail("two")}, fail: map[uint32]error{2: broken}}
-	s := &store{}
+	s := begun()
 	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, broken) || s.state.LastUID != 1 {
 		t.Fatalf("err %v, last %d", err, s.state.LastUID)
 	}
-	s = &store{err: broken}
+	s = begun()
+	s.err = broken
 	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, broken) {
 		t.Fatalf("err %v", err)
 	}
@@ -157,7 +183,7 @@ func TestAFailureKeepsWhatWasDoneAndNothingMore(t *testing.T) {
 
 func TestAMailAnotherPassTookMeanwhileIsNotQueuedAgain(t *testing.T) {
 	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one")}}
-	s := &store{}
+	s := begun()
 	box.onFetch = func() { s.state.UIDValidity, s.state.LastUID = 7, 3 }
 	if got := pass(t, box, s, options); got != (Report{}) || len(s.state.Items) != 0 || s.state.LastUID != 3 {
 		t.Fatalf("report %+v, queue %q, last %d", got, subjects(s), s.state.LastUID)

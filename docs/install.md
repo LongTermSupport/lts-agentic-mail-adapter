@@ -26,18 +26,24 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git rev-parse
 install -m 0755 mail-adapter /usr/local/bin/mail-adapter
 ```
 
-## User and files
+## Users and files
 
 ```sh
-useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mail-adapter
+groupadd --system mail-adapter-queue
+for part in serve fetch post; do
+  useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "mail-adapter-$part"
+done
+install -d -m 2770 -o root -g mail-adapter-queue /var/lib/mail-adapter-queue
 install -d -m 0755 /etc/mail-adapter
-install -m 0600 -o mail-adapter -g mail-adapter mail-in.json /etc/mail-adapter/mail-in.json
+install -m 0600 -o mail-adapter-post -g mail-adapter-post mail-in.json /etc/mail-adapter/mail-in.json
 rm mail-in.json
 ```
 
-The three units run as the one user `mail-adapter`, because the queue is readable by its owner
-only. So the split between them is one of settings, not of rights: `fetch`, which reads hostile
-mail, could read the bus bundle.
+Each unit has its own user, and they share the queue directory and nothing else. In a directory
+its group may write, the programs make the queue's files group-writable; the directory's set-group
+bit gives them the queue's group. So `fetch`, which reads hostile mail, cannot read the bus
+bundle, the reader token or the budget. It does write the queue, so a compromised `fetch` could
+still put a marked, defanged line in the room through `post`.
 
 `post` takes the bundle only as a regular file (no link), owned by its own user, with no right
 for group or others. It refuses a bundle whose account is not the mail-in one.
@@ -57,8 +63,8 @@ MAIL_ADAPTER_INBOX_ID=team
 MAIL_ADAPTER_BUDGET_PER_DAY=40
 MAIL_ADAPTER_BUDGET_PER_INBOX_PER_DAY=30
 MAIL_ADAPTER_BUDGET_RESERVE=5
-MAIL_ADAPTER_BUDGET_STATE_FILE=/var/lib/mail-adapter/budget.json
-MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+MAIL_ADAPTER_BUDGET_STATE_FILE=/var/lib/mail-adapter-serve/budget.json
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter-queue/queue.json
 MAIL_ADAPTER_QUEUE_MAX=100
 MAIL_ADAPTER_SOCKET=/run/mail-adapter/service.sock
 MAIL_ADAPTER_READER_TOKEN=
@@ -74,7 +80,7 @@ MAIL_ADAPTER_IMAP_USER=
 MAIL_ADAPTER_IMAP_PASSWORD=
 MAIL_ADAPTER_IMAP_MAILBOX=INBOX
 MAIL_ADAPTER_MAX_MESSAGE_BYTES=10485760
-MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter-queue/queue.json
 MAIL_ADAPTER_QUEUE_MAX=100
 ```
 
@@ -82,7 +88,7 @@ MAIL_ADAPTER_QUEUE_MAX=100
 
 ```sh
 MAIL_ADAPTER_BUS_BUNDLE_FILE=/etc/mail-adapter/mail-in.json
-MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
+MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter-queue/queue.json
 ```
 
 ## Units
@@ -94,12 +100,15 @@ MAIL_ADAPTER_QUEUE_FILE=/var/lib/mail-adapter/queue.json
 Description=Mail adapter: the reader's service
 
 [Service]
-User=mail-adapter
-Group=mail-adapter
+User=mail-adapter-serve
+Group=mail-adapter-serve
+SupplementaryGroups=mail-adapter-queue
+UMask=0007
 EnvironmentFile=/etc/mail-adapter/serve.env
 ExecStart=/usr/local/bin/mail-adapter serve
 Restart=on-failure
-StateDirectory=mail-adapter
+ReadWritePaths=/var/lib/mail-adapter-queue
+StateDirectory=mail-adapter-serve
 StateDirectoryMode=0700
 RuntimeDirectory=mail-adapter
 RuntimeDirectoryMode=0750
@@ -125,13 +134,14 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-User=mail-adapter
-Group=mail-adapter
+User=mail-adapter-fetch
+Group=mail-adapter-fetch
+SupplementaryGroups=mail-adapter-queue
+UMask=0007
 EnvironmentFile=/etc/mail-adapter/fetch.env
 ExecStart=/usr/local/bin/mail-adapter fetch
 TimeoutStartSec=15min
-StateDirectory=mail-adapter
-StateDirectoryMode=0700
+ReadWritePaths=/var/lib/mail-adapter-queue
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -142,6 +152,8 @@ PrivateTmp=yes
 
 ```ini
 Description=Mail adapter: post the waiting answers
+User=mail-adapter-post
+Group=mail-adapter-post
 EnvironmentFile=/etc/mail-adapter/post.env
 ExecStart=/usr/local/bin/mail-adapter post
 ```
@@ -161,8 +173,9 @@ OnUnitInactiveSec=5min
 WantedBy=timers.target
 ```
 
-**Before starting:** the first `fetch` runs at once and starts at the oldest mail in the
-mailbox. Move away whatever the reader should not read.
+The first `fetch` queues nothing: it notes the newest mail there and writes `left as old N`.
+Only mail that arrives afterwards reaches the reader; to have an older mail read, send it to
+the mailbox again.
 
 ```sh
 systemctl daemon-reload
@@ -171,13 +184,13 @@ systemctl enable --now mail-adapter-serve.service mail-adapter-fetch.timer mail-
 
 ## The reader seat
 
-It needs the binary, `/run/mail-adapter/` mounted, its user in the group `mail-adapter` (the
-socket is mode 0660; the group gives no other access, the files being owner-only), and two
-variables, no others of the adapter's.
+It needs the binary, `/run/mail-adapter/` mounted, its user in the group `mail-adapter-serve`
+(the socket is mode 0660; the group gives no right to the queue), and two variables, no others
+of the adapter's.
 
 - Start its container after `mail-adapter-serve.service` (`After=` and `Requires=` if it is a
   unit): after a reboot the directory exists only once the service has started.
-- For a container, give the host's numeric group id (`getent group mail-adapter`) as a
+- For a container, give the host's numeric group id (`getent group mail-adapter-serve`) as a
   supplementary group, allowing for user-namespace mapping. Where SELinux enforces, a policy
   allowance may be needed as well.
 - One `reader-mcp` process hands out one mail: each mail takes a new session.
@@ -204,14 +217,13 @@ journalctl -u mail-adapter-serve -n 5
 
 A `000` from `curl` means nothing listens: the `serve` journal says why.
 
-`fetch` writes `queued N, skipped M [ids], full false`. A skipped mail is not read again: look
+`fetch` writes `queued N, skipped M [ids], full false, left as old K`. A skipped mail is not read again: look
 it up in the mailbox by the number after the dash (its UID). `post` writes `posted N`.
 
 Messages from `serve` to act on: `answer list is full` (`post` is not running), `budget spent`
 (mail waits until the next day, UTC) and `given up: never answered`.
 
 `fetch: the mailbox was replaced` means the server renumbered the mail, and every pass stops
-until the queue is started afresh. Stop the two timers and the three services, move away the
-mail that is not to be read again, delete `/var/lib/mail-adapter/queue.json`, and start them.
-Unposted answers are lost, as is queued mail no longer in the mailbox; reading begins at the
-oldest mail.
+until the queue is started afresh. Stop the two timers and the three services, delete
+`/var/lib/mail-adapter-queue/queue.json`, and start them. Queued mail, unposted answers and
+whatever arrived since the last pass are not read: the first pass notes the newest mail again.

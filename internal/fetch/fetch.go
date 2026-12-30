@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/imapread"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/mailparse"
@@ -61,14 +62,17 @@ type Options struct {
 	OnSkip func(id string)
 }
 
-// Report counts what one pass did; Full means mail was left for want of room.
+// Report counts what one pass did; Full means mail was left for want of room, and Old is
+// the mail the first pass found already there, which is never queued.
 type Report struct {
 	Queued  int
 	Skipped int
 	Full    bool
+	Old     int
 }
 
-// Pass queues the mail that arrived since the last pass. The state is saved after each
+// Pass queues the mail that arrived since the last pass; the first pass only notes how far
+// the mailbox goes, so that old mail is not handed to the reader. The state is saved after each
 // message, so a failure loses no work and repeats none. A mail that cannot be judged is
 // passed over for good; no error or count holds anything of it. The store is not held
 // while mail is fetched, so the service goes on answering meanwhile.
@@ -88,6 +92,9 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 	uids, err := box.SearchAfter(ctx, kept.LastUID)
 	if err != nil {
 		return report, fmt.Errorf("fetch: search: %w", err)
+	}
+	if kept.UIDValidity == 0 {
+		return begin(store, opened.UIDValidity, uids)
 	}
 	for _, uid := range uids {
 		// Seen first so that no mail is fetched that cannot be queued.
@@ -122,6 +129,24 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		}
 	}
 	return report, nil
+}
+
+// begin starts the queue behind the newest of the mail that is there.
+func begin(store Store, validity uint32, uids []uint32) (Report, error) {
+	var last uint32
+	if len(uids) > 0 {
+		last = slices.Max(uids)
+	}
+	if err := store.Update(func(state *State) error {
+		// A pass that ran beside this one may have begun it.
+		if state.UIDValidity == 0 {
+			state.UIDValidity, state.LastUID = validity, last
+		}
+		return nil
+	}); err != nil {
+		return Report{}, fmt.Errorf("fetch: save: %w", err)
+	}
+	return Report{Old: len(uids)}, nil
 }
 
 // outcome is what became of a mail when it was to be kept.

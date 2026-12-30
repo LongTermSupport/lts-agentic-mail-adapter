@@ -22,9 +22,42 @@ const (
 // ErrState means the queue file cannot be used; it is never replaced by an empty queue.
 var ErrState = errors.New("fetch: the queue file is not usable")
 
-// FileStore keeps the state in one file, readable by its owner only. A lock beside it
-// makes each Update whole, across processes: the fetch program and the service share it.
+// FileStore keeps the state in one file. A lock beside it makes each Update whole, across
+// processes: the fetch program, the service and post share it. The files are their owner's
+// alone, or their group's too when the directory is one its group may write, which is how
+// programs run by different users share them.
 type FileStore struct{ Path string }
+
+// mode is what the queue's files are to be, by the directory they are in.
+func (s FileStore) mode() (fs.FileMode, error) {
+	info, err := os.Stat(filepath.Dir(s.Path))
+	if err != nil {
+		return 0, fmt.Errorf("fetch: directory: %w", err)
+	}
+	if info.Mode().Perm()&0o020 != 0 {
+		return 0o660, nil
+	}
+	return 0o600, nil
+}
+
+// lockFile opens the lock. Its maker sets the mode, whatever the umask took off; another
+// user can only open it.
+func (s FileStore) lockFile(mode fs.FileMode) (*os.File, error) {
+	lock, err := os.OpenFile(filepath.Clean(s.Path+".lock"), os.O_CREATE|os.O_RDWR, mode)
+	if err != nil {
+		return nil, fmt.Errorf("fetch: lock: %w", err)
+	}
+	info, err := lock.Stat()
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("fetch: lock: %w", err), lock.Close())
+	}
+	if owner, known := info.Sys().(*syscall.Stat_t); known && int(owner.Uid) == os.Geteuid() && info.Mode().Perm() != mode {
+		if err := lock.Chmod(mode); err != nil {
+			return nil, errors.Join(fmt.Errorf("fetch: lock: %w", err), lock.Close())
+		}
+	}
+	return lock, nil
+}
 
 type document struct {
 	Version int   `json:"version"`
@@ -37,9 +70,13 @@ func (s FileStore) Update(change func(*State) error) (err error) {
 	if !filepath.IsAbs(s.Path) {
 		return fmt.Errorf("%w: the path is not absolute", ErrState)
 	}
-	lock, err := os.OpenFile(filepath.Clean(s.Path+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	mode, err := s.mode()
 	if err != nil {
-		return fmt.Errorf("fetch: lock: %w", err)
+		return err
+	}
+	lock, err := s.lockFile(mode)
+	if err != nil {
+		return err
 	}
 	// Closing releases the lock.
 	defer func() { err = errors.Join(err, lock.Close()) }()
@@ -60,7 +97,7 @@ func (s FileStore) Update(change func(*State) error) (err error) {
 	if bytes.Equal(before, after) {
 		return nil
 	}
-	return s.write(after)
+	return s.write(after, mode)
 }
 
 // read returns the document and its bytes; a missing file is an empty state.
@@ -92,7 +129,7 @@ func (s FileStore) read() (doc document, data []byte, err error) {
 
 // write replaces the file: a new one is written and synced, renamed over it, and the
 // directory synced.
-func (s FileStore) write(data []byte) (err error) {
+func (s FileStore) write(data []byte, mode fs.FileMode) (err error) {
 	if len(data) > maxStateBytes {
 		return fmt.Errorf("%w: over %d bytes", ErrState, maxStateBytes)
 	}
@@ -108,7 +145,7 @@ func (s FileStore) write(data []byte) (err error) {
 		}
 	}()
 	_, writeErr := temporary.Write(data)
-	if err := errors.Join(writeErr, temporary.Sync(), temporary.Close()); err != nil {
+	if err := errors.Join(writeErr, temporary.Chmod(mode), temporary.Sync(), temporary.Close()); err != nil {
 		return fmt.Errorf("fetch: write: %w", err)
 	}
 	if err := os.Rename(temporary.Name(), s.Path); err != nil {
