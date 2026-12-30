@@ -69,7 +69,9 @@ type parser struct {
 func (p *parser) envelope(h mail.Header) error {
 	p.out.Headers = map[string]string{}
 	for name := range h {
-		p.out.Headers[name] = h.Get(name)
+		if !verdict(name) {
+			p.out.Headers[name] = h.Get(name)
+		}
 	}
 	decoder := &mime.WordDecoder{CharsetReader: charsetReader}
 	for name, field := range map[string]*string{
@@ -82,6 +84,14 @@ func (p *parser) envelope(h mail.Header) error {
 		*field = value
 	}
 	return nil
+}
+
+// verdict reports a header in which a mail server says what it thinks of the message. No
+// verdict header is used yet, so none is passed on. When verdicts come to be used, a header
+// section with a bare CR or LF must have none.
+func verdict(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "authentication-results" || strings.HasPrefix(lower, "x-spam")
 }
 
 func decodeWords(decoder *mime.WordDecoder, value string) (string, error) {
