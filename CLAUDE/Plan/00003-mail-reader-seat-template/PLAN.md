@@ -85,7 +85,10 @@ A test feeds mail that imitates the mark and checks that all of it stays inside.
 
 ### The adapter holds the mailbox
 
-The reader's MCP server is a client of the adapter over one network address. The mailbox password lives
+The reader's MCP server is a client of the adapter over one Unix socket, in a folder of its own mounted
+into the reader's container only; there is no TCP port for it, and every request still carries a bearer
+secret. That secret is an environment variable of the reader's container: **it is kept from the model
+only by the seat having no shell or file tool**. The mailbox password lives
 only in the environment of the adapter service on the adapter's host
 (`MAIL_ADAPTER_IMAP_PASSWORD`, supplied at deploy time). It is in no repository, no file or environment
 of the reader's container, no argument of the MCP server and no tool result, so the model cannot read
