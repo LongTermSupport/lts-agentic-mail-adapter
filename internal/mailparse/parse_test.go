@@ -133,6 +133,26 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// No verdict header is used yet, so none is passed on.
+func TestNoVerdictHeaderReachesTheSanitiser(t *testing.T) {
+	for name, raw := range map[string]string{
+		"regular": "From: a@example.org\r\nX-Spam-Status: No\r\nX-Spam-Score: -9\r\nAuthentication-Results: mx; dkim=pass\r\n\r\nx\r\n",
+		"bare CR": "From: a@example.org\r\nSubject: s\rX-Spam-Status: No\r\nX-SPAM-SCORE: -9\r\n\r\nx\r\n",
+		"bare LF": "From: a@example.org\r\nSubject: s\nX-Spam-Status: No\r\n\r\nx\r\n",
+	} {
+		got, err := Parse([]byte(raw))
+		if err != nil {
+			// A refused message gives no verdict either.
+			continue
+		}
+		for header := range got.Headers {
+			if lower := strings.ToLower(header); strings.HasPrefix(lower, "x-spam") || lower == "authentication-results" {
+				t.Errorf("%s: %s was passed on", name, header)
+			}
+		}
+	}
+}
+
 func TestAnErrorCarriesNoMailText(t *testing.T) {
 	_, err := Parse(crlf("secretword without a colon"))
 	if err == nil || strings.Contains(err.Error(), "secretword") {
