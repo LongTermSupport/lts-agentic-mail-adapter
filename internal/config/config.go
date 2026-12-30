@@ -76,8 +76,28 @@ func Load(environ []string) (Config, error) {
 	return c, nil
 }
 
+// Reader is the configuration of the reader seat's server: where the adapter service
+// is and the token it wants. It takes no mailbox setting.
+type Reader struct {
+	URL   string
+	Token Secret
+}
+
+// LoadReader is Load for the reader seat. Any other MAIL_ADAPTER_ variable is refused,
+// so a mailbox password that strayed into the reader's environment stops the start.
+func LoadReader(environ []string) (Reader, error) {
+	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
+	r.collect(environ)
+	c := Reader{URL: r.printable("URL"), Token: secret(r.printable("READER_TOKEN"))}
+	r.refuseUnread()
+	if len(r.problems) > 0 {
+		return Reader{}, errors.Join(r.problems...)
+	}
+	return c, nil
+}
+
 type reader struct {
-	vars     map[string]string
+	vars    map[string]string
 	read     map[string]bool
 	problems []error
 }

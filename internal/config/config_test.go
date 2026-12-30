@@ -137,3 +137,18 @@ func TestThePasswordNeverPrints(t *testing.T) {
 		t.Fatalf("the password printed: %q", printed)
 	}
 }
+
+func TestLoadReaderTakesOnlyItsTwoVariables(t *testing.T) {
+	environ := []string{"MAIL_ADAPTER_URL=https://adapter.example.org", "MAIL_ADAPTER_READER_TOKEN=" + fakeWords}
+	c, err := LoadReader(environ)
+	if err != nil || c.URL != "https://adapter.example.org" || c.Token.Reveal() != fakeWords {
+		t.Fatalf("got %v, %v", c, err)
+	}
+	_, err = LoadReader(append(environ, "MAIL_ADAPTER_IMAP_USER=zzvalue"))
+	if !errors.Is(err, ErrConfig) || strings.Contains(err.Error(), "zzvalue") {
+		t.Fatalf("a mailbox setting: got %v", err)
+	}
+	if _, err := LoadReader(nil); !errors.Is(err, ErrConfig) {
+		t.Fatalf("empty: got %v", err)
+	}
+}
