@@ -24,7 +24,8 @@ import (
 // never normalised or trimmed.
 const (
 	// MaxRawBytes is the largest answer examined; bigger is refused unparsed.
-	// The longest answer the limits below allow, four bytes to a rune, is under it.
+	// The longest answer the limits below allow is under it when written without escapes,
+	// as the reader seat's server writes it.
 	MaxRawBytes = 16 * 1024
 	// MaxSummaryRunes bounds the summary, which must also be non-empty.
 	MaxSummaryRunes = 1000

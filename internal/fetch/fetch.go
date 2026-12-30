@@ -90,7 +90,7 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		return report, fmt.Errorf("fetch: search: %w", err)
 	}
 	for _, uid := range uids {
-		// Only a pass adds to the queue, so room seen here stays.
+		// Seen first so that no mail is fetched that cannot be queued.
 		now, err := look(store)
 		if err != nil {
 			return report, err
@@ -104,10 +104,12 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 			return report, fmt.Errorf("fetch: message: %w", err)
 		}
 		id := fmt.Sprintf("%d-%d", opened.UIDValidity, uid)
-		taken := false
+		taken, full := false, false
 		if err := store.Update(func(state *State) error {
-			// A pass that ran beside this one may have taken it already.
-			if taken = state.UIDValidity == opened.UIDValidity && uid <= state.LastUID; taken {
+			// A pass that ran beside this one may have taken it already, or the last room.
+			taken = state.UIDValidity == opened.UIDValidity && uid <= state.LastUID
+			full = !taken && judged && len(state.Items) >= o.MaxQueued
+			if taken || full {
 				return nil
 			}
 			state.UIDValidity, state.LastUID = opened.UIDValidity, uid
@@ -118,7 +120,11 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		}); err != nil {
 			return report, fmt.Errorf("fetch: save: %w", err)
 		}
-		if !taken {
+		switch {
+		case full:
+			report.Full = true
+			return report, nil
+		case !taken:
 			report.count(id, judged, o.OnSkip)
 		}
 	}

@@ -157,12 +157,9 @@ func (r *Room) call(ctx context.Context, method, address string, body []byte) (s
 	request.Header.Set("Content-Type", "application/json")
 	response, err := r.http.Do(request)
 	if err != nil {
-		// The client's error quotes the address, which names the server and the room.
-		var failed *url.Error
-		if errors.As(err, &failed) {
-			err = failed.Err
-		}
-		return 0, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
+		// The client's errors quote the server, its address or the room, so none is passed
+		// on; only an ending of ctx is said.
+		return 0, nil, errors.Join(fmt.Errorf("%w: no reply: check the server's name, the network and the certificate", ErrNotSent), ctx.Err())
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	reply, err = io.ReadAll(io.LimitReader(response.Body, maxReplyBytes))
