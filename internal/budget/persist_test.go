@@ -41,11 +41,12 @@ func opened(t *testing.T, s Store) *Persisted {
 	return p
 }
 
-func take(t *testing.T, p *Persisted, inbox string) Decision {
+// takeA takes a slot for inbox "a".
+func takeA(t *testing.T, p *Persisted) Decision {
 	t.Helper()
-	d, err := p.Take(inbox)
+	d, err := p.Take("a")
 	if err != nil {
-		t.Fatalf("Take(%q): %v", inbox, err)
+		t.Fatalf("Take: %v", err)
 	}
 	return d
 }
@@ -53,9 +54,9 @@ func take(t *testing.T, p *Persisted, inbox string) Decision {
 func TestPersistedSpendSurvivesARestart(t *testing.T) {
 	m := &memStore{}
 	p := opened(t, m)
-	take(t, p, "a")
-	take(t, p, "a")
-	if d := take(t, opened(t, m), "a"); d.Allowed || d.Reason != ReasonInboxSpent {
+	takeA(t, p)
+	takeA(t, p)
+	if d := takeA(t, opened(t, m)); d.Allowed || d.Reason != ReasonInboxSpent {
 		t.Fatalf("a restart forgot the spend: %+v", d)
 	}
 }
@@ -63,9 +64,9 @@ func TestPersistedSpendSurvivesARestart(t *testing.T) {
 func TestPersistedSavesOnlyWhatWasSpent(t *testing.T) {
 	m := &memStore{}
 	p := opened(t, m)
-	take(t, p, "a")
-	take(t, p, "a")
-	take(t, p, "a")
+	takeA(t, p)
+	takeA(t, p)
+	takeA(t, p)
 	if m.saves != 2 {
 		t.Fatalf("saves %d, want 2: a refusal spends nothing", m.saves)
 	}
@@ -80,7 +81,7 @@ func TestPersistedRefusesTheJobWhenTheSpendCannotBeSaved(t *testing.T) {
 		t.Fatalf("want the save error and no permission, got %+v, %v", d, err)
 	}
 	m.saveErr = nil
-	if d := take(t, p, "a"); !d.Allowed || d.InboxRemaining != 0 {
+	if d := takeA(t, p); !d.Allowed || d.InboxRemaining != 0 {
 		t.Fatalf("the unsaved slot must stay spent: %+v", d)
 	}
 }
