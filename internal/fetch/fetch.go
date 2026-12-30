@@ -5,15 +5,15 @@ package fetch
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/imapread"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/mailparse"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/sanitise"
 )
 
 // ErrMailboxReplaced means the mailbox's numbering changed, so what was read is unknown.
 var ErrMailboxReplaced = errors.New("fetch: the mailbox was replaced")
-
-var errNotBuilt = errors.New("fetch: not built")
 
 // Mailbox is what a pass reads from; *imapread.Client is one.
 type Mailbox interface {
@@ -55,7 +55,68 @@ type Report struct {
 	Full    bool
 }
 
-// Pass queues the mail that arrived since the last pass.
-func Pass(_ context.Context, _ Mailbox, _ Store, _ Options) (Report, error) {
-	return Report{}, errNotBuilt
+// Pass queues the mail that arrived since the last pass. The state is saved after each
+// message, so a failure loses no work and repeats none. A mail that cannot be judged is
+// passed over for good; no error or count holds anything of it.
+func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, error) {
+	var report Report
+	state, found, err := store.Load()
+	if err != nil {
+		return report, fmt.Errorf("fetch: load: %w", err)
+	}
+	opened, err := box.Examine(ctx, o.Mailbox)
+	if err != nil {
+		return report, fmt.Errorf("fetch: examine: %w", err)
+	}
+	if found && state.UIDValidity != opened.UIDValidity {
+		return report, ErrMailboxReplaced
+	}
+	state.UIDValidity = opened.UIDValidity
+	uids, err := box.SearchAfter(ctx, state.LastUID)
+	if err != nil {
+		return report, fmt.Errorf("fetch: search: %w", err)
+	}
+	for _, uid := range uids {
+		if len(state.Items) >= o.MaxQueued {
+			report.Full = true
+			return report, nil
+		}
+		mail, judged, err := read(ctx, box, uid, o.MaxMessageBytes)
+		if err != nil {
+			return report, fmt.Errorf("fetch: message: %w", err)
+		}
+		if judged {
+			state.Items = append(state.Items, Item{ID: fmt.Sprintf("%d-%d", state.UIDValidity, uid), Mail: mail})
+		}
+		state.LastUID = uid
+		if err := store.Save(state); err != nil {
+			return report, fmt.Errorf("fetch: save: %w", err)
+		}
+		if judged {
+			report.Queued++
+		} else {
+			report.Skipped++
+		}
+	}
+	return report, nil
+}
+
+// read fetches and judges one message; judged is false for one to pass over.
+func read(ctx context.Context, box Mailbox, uid uint32, limit int) (mail sanitise.Sanitised, judged bool, err error) {
+	raw, err := box.Fetch(ctx, uid, limit)
+	if errors.Is(err, imapread.ErrTooLarge) || errors.Is(err, imapread.ErrGone) {
+		return mail, false, nil
+	}
+	if err != nil {
+		return mail, false, err
+	}
+	message, parseErr := mailparse.Parse(raw)
+	if parseErr != nil {
+		return mail, false, nil
+	}
+	mail, judgeErr := sanitise.Sanitise(message)
+	if judgeErr != nil {
+		return sanitise.Sanitised{}, false, nil
+	}
+	return mail, true, nil
 }
