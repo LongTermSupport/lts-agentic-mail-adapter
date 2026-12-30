@@ -43,13 +43,23 @@ func fetchVars() map[string]string {
 	}
 }
 
-// loaders are the two programs' configurations and a whole environment for each.
+func postVars() map[string]string {
+	return map[string]string{
+		"MAIL_ADAPTER_BUS_URL":    "https://bus.example.org",
+		"MAIL_ADAPTER_BUS_ROOM":   "!mail:example.org",
+		"MAIL_ADAPTER_BUS_TOKEN":  fakeWords,
+		"MAIL_ADAPTER_QUEUE_FILE": "/var/lib/adapter/queue.json",
+	}
+}
+
+// loaders are the three programs' configurations and a whole environment for each.
 var loaders = map[string]struct {
 	load func([]string) (Config, error)
 	good func() map[string]string
 }{
 	"serve": {LoadServe, serveVars},
 	"fetch": {LoadFetch, fetchVars},
+	"post":  {LoadPost, postVars},
 }
 
 func environ(vars map[string]string) []string {
@@ -93,21 +103,32 @@ func TestLoadFetchReadsEveryField(t *testing.T) {
 	}
 }
 
-// Neither program holds the other's secret: it will not start with it set.
+// No program holds another's secret: it will not start with it set.
 func TestEachProgramRefusesTheOthersVariables(t *testing.T) {
-	for name, other := range map[string]map[string]string{"serve": fetchVars(), "fetch": serveVars()} {
-		l := loaders[name]
-		for variable, value := range other {
-			vars := l.good()
-			if _, shared := vars[variable]; shared {
-				continue
-			}
-			vars[variable] = value
-			_, err := l.load(environ(vars))
-			if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), variable) || strings.Contains(err.Error(), fakeWords) {
-				t.Errorf("%s with %s: got %v", name, variable, err)
+	for name, l := range loaders {
+		for other, o := range loaders {
+			for variable, value := range o.good() {
+				vars := l.good()
+				if _, shared := vars[variable]; shared {
+					continue
+				}
+				vars[variable] = value
+				_, err := l.load(environ(vars))
+				if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), variable) || strings.Contains(err.Error(), fakeWords) {
+					t.Errorf("%s with %s's %s: got %v", name, other, variable, err)
+				}
 			}
 		}
+	}
+}
+
+func TestLoadPostReadsEveryField(t *testing.T) {
+	c, err := LoadPost(environ(postVars()))
+	if err != nil {
+		t.Fatalf("LoadPost: %v", err)
+	}
+	if c.BusURL != "https://bus.example.org" || c.BusRoom != "!mail:example.org" || c.BusToken.Reveal() != fakeWords || c.QueueFile == "" {
+		t.Fatalf("got %+v", c)
 	}
 }
 
@@ -141,6 +162,9 @@ func TestBadValuesNameTheVariableAndNotTheValue(t *testing.T) {
 		"MAIL_ADAPTER_QUEUE_MAX":                {"", "zzvalue", "0", "1001", "1000000"},
 		"MAIL_ADAPTER_SOCKET":                   {"", "zzvalue.sock", "/zzvalue" + strings.Repeat("x", maxSocketPath)},
 		"MAIL_ADAPTER_READER_TOKEN":             {"", "zzvalue\n"},
+		"MAIL_ADAPTER_BUS_URL":                  {"", "zzvalue\n"},
+		"MAIL_ADAPTER_BUS_ROOM":                 {"", "zzvalue\n"},
+		"MAIL_ADAPTER_BUS_TOKEN":                {"", "zzvalue\n"},
 	}
 	tried := map[string]bool{}
 	for program, l := range loaders {
@@ -210,7 +234,7 @@ func TestNoSecretEverPrints(t *testing.T) {
 		printed = append(printed, string(data))
 		// The verbs are not constants, so vet lets the wrong ones be tried as well.
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
-			printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken))
+			printed = append(printed, fmt.Sprintf(verb, c), fmt.Sprintf(verb, c.IMAPPassword), fmt.Sprintf(verb, c.ReaderToken), fmt.Sprintf(verb, c.BusToken))
 		}
 	}
 	if slices.ContainsFunc(printed, func(s string) bool {

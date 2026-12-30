@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/adapterclient"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/fetch"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/proxy"
 )
 
 const word = "not a real one"
@@ -153,8 +157,28 @@ func TestFetchThatCannotReachTheServerSaysSoWithoutTheWords(t *testing.T) {
 	}
 }
 
-func TestServeAndFetchNeedTheirConfiguration(t *testing.T) {
-	for _, command := range []string{"serve", "fetch"} {
+func TestPostPutsTheWaitingAnswersInTheRoom(t *testing.T) {
+	var lines []string
+	homeserver := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		lines = append(lines, r.URL.Path)
+	}))
+	defer homeserver.Close()
+	queue := filepath.Join(t.TempDir(), "queue.json")
+	if err := (fetch.FileStore{Path: queue}).Update(func(state *fetch.State) error {
+		state.Answers = []fetch.Answer{{ID: "7-1", Result: proxy.Result{Summary: "s", Kind: proxy.KindNotice}}}
+		return nil
+	}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	environ := prefixed("BUS_URL="+homeserver.URL, "BUS_ROOM=!mail:example.org", "BUS_TOKEN="+word, "QUEUE_FILE="+queue)
+	code, out, errs := exec(t, []string{"post"}, environ, "")
+	if code != 0 || out != "posted 1\n" || errs != "" || len(lines) != 1 {
+		t.Fatalf("code %d, out %q, errs %q, lines %q", code, out, errs, lines)
+	}
+}
+
+func TestEveryHostCommandNeedsItsConfiguration(t *testing.T) {
+	for _, command := range []string{"serve", "fetch", "post"} {
 		if code, out, errs := exec(t, []string{command}, nil, ""); code != 1 || out != "" || errs == "" {
 			t.Errorf("%s: code %d, out %q, errs %q", command, code, out, errs)
 		}
