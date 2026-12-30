@@ -15,8 +15,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The program is built and started on each architecture before anything is published.
+  try:
+    name: Try the build
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and ask its version
+        env:
+          CGO_ENABLED: "0"
+          GOTOOLCHAIN: auto
+        run: |
+          set -euo pipefail
+          go build -trimpath -ldflags "-X main.version=$GITHUB_REF_NAME" -o "$RUNNER_TEMP/mail-adapter" ./cmd/mail-adapter
+          [ "$("$RUNNER_TEMP/mail-adapter" version)" = "$GITHUB_REF_NAME" ]
+
   release:
     name: Build and publish
+    needs: try
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
