@@ -11,6 +11,7 @@ folder (e.g. `00001-feature-name/`) with a `PLAN.md` file.
 ## Active Plans
 
 - [00001: The mail adapter](00001-mail-adapter/PLAN.md) - Not Started
+- [00002: One mailbox login code](00002-one-mailbox-login-code/PLAN.md) - Not Started
 
 ## Completed Plans
 
@@ -18,6 +19,6 @@ _No completed plans yet._
 
 ## Statistics
 
-- **Total**: 1
-- **Active**: 1
+- **Total**: 2
+- **Active**: 2
 - **Completed**: 0
