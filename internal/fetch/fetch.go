@@ -103,25 +103,31 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		if err != nil {
 			return report, fmt.Errorf("fetch: message: %w", err)
 		}
+		id := fmt.Sprintf("%d-%d", opened.UIDValidity, uid)
 		if err := store.Update(func(state *State) error {
 			state.UIDValidity, state.LastUID = opened.UIDValidity, uid
 			if judged {
-				state.Items = append(state.Items, Item{ID: fmt.Sprintf("%d-%d", opened.UIDValidity, uid), Mail: mail})
+				state.Items = append(state.Items, Item{ID: id, Mail: mail})
 			}
 			return nil
 		}); err != nil {
 			return report, fmt.Errorf("fetch: save: %w", err)
 		}
-		if judged {
-			report.Queued++
-		} else {
-			report.Skipped++
-			if o.OnSkip != nil {
-				o.OnSkip(fmt.Sprintf("%d-%d", opened.UIDValidity, uid))
-			}
-		}
+		report.count(id, judged, o.OnSkip)
 	}
 	return report, nil
+}
+
+// count adds one mail that is done with, queued or passed over, and names the latter.
+func (r *Report) count(id string, judged bool, onSkip func(string)) {
+	if judged {
+		r.Queued++
+		return
+	}
+	r.Skipped++
+	if onSkip != nil {
+		onSkip(id)
+	}
 }
 
 // look returns the state as it is, changing nothing.

@@ -1,6 +1,7 @@
 package sanitise
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,20 @@ func TestCraftedStylesCostTimeInProportionToTheirSize(t *testing.T) {
 		"open calls":  `<p style="transform:` + strings.Repeat("scale(1,", 60_000) + `">a</p>`,
 		"one far end": `<p style="transform:` + strings.Repeat("scale(1,", 60_000) + `)">a</p>`,
 	} {
-		start := time.Now()
-		if _, err := Sanitise(markup(html)); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		done := make(chan error, 1)
+		go func() {
+			_, err := Sanitise(markup(html))
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-ctx.Done():
+			t.Errorf("%s: not done in time", name)
 		}
-		if took := time.Since(start); took > 5*time.Second {
-			t.Errorf("%s: took %v", name, took)
-		}
+		cancel()
 	}
 }
