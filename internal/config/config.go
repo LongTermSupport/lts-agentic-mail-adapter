@@ -48,7 +48,7 @@ func (s Secret) Reveal() string {
 	return s.reveal()
 }
 
-// Config is the configuration of the adapter's host service and its fetch program.
+// Config is the configuration of the adapter's two host programs; each fills its own part.
 type Config struct {
 	IMAPHost        string
 	IMAPPort        int
@@ -66,27 +66,45 @@ type Config struct {
 	ReaderToken     Secret
 }
 
-// Load reads the configuration from environment entries of the form NAME=value, as
-// os.Environ gives them. It reports every problem at once.
-func Load(environ []string) (Config, error) {
+// LoadServe reads the service's configuration from environment entries of the form
+// NAME=value, as os.Environ gives them. It takes no mailbox setting: the process that
+// talks to the reader never holds the password.
+func LoadServe(environ []string) (Config, error) {
+	return load(environ, func(r *reader) Config {
+		return Config{
+			InboxID:         r.inboxID("INBOX_ID"),
+			Budget:          r.limits(),
+			BudgetStateFile: r.absolutePath("BUDGET_STATE_FILE"),
+			QueueFile:       r.absolutePath("QUEUE_FILE"),
+			QueueMax:        r.within("QUEUE_MAX", maxQueueCeiling),
+			Socket:          r.socket("SOCKET"),
+			ReaderToken:     secret(r.printable("READER_TOKEN")),
+		}
+	})
+}
+
+// LoadFetch is LoadServe for the fetch program, which takes no reader setting.
+func LoadFetch(environ []string) (Config, error) {
+	return load(environ, func(r *reader) Config {
+		return Config{
+			IMAPHost:        r.host("IMAP_HOST"),
+			IMAPPort:        r.within("IMAP_PORT", 65535),
+			IMAPTLSName:     r.host("IMAP_TLS_NAME"),
+			IMAPUser:        r.printable("IMAP_USER"),
+			IMAPPassword:    secret(r.printable("IMAP_PASSWORD")),
+			IMAPMailbox:     r.printable("IMAP_MAILBOX"),
+			MaxMessageBytes: r.within("MAX_MESSAGE_BYTES", maxMessageCeiling),
+			QueueFile:       r.absolutePath("QUEUE_FILE"),
+			QueueMax:        r.within("QUEUE_MAX", maxQueueCeiling),
+		}
+	})
+}
+
+// load reads what read asks for, refuses the rest and reports every problem at once.
+func load(environ []string, read func(*reader) Config) (Config, error) {
 	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
 	r.collect(environ)
-	c := Config{
-		IMAPHost:        r.host("IMAP_HOST"),
-		IMAPPort:        r.within("IMAP_PORT", 65535),
-		IMAPTLSName:     r.host("IMAP_TLS_NAME"),
-		IMAPUser:        r.printable("IMAP_USER"),
-		IMAPPassword:    secret(r.printable("IMAP_PASSWORD")),
-		IMAPMailbox:     r.printable("IMAP_MAILBOX"),
-		InboxID:         r.inboxID("INBOX_ID"),
-		MaxMessageBytes: r.within("MAX_MESSAGE_BYTES", maxMessageCeiling),
-		Budget:          r.limits(),
-		BudgetStateFile: r.absolutePath("BUDGET_STATE_FILE"),
-		QueueFile:       r.absolutePath("QUEUE_FILE"),
-		QueueMax:        r.within("QUEUE_MAX", maxQueueCeiling),
-		Socket:          r.socket("SOCKET"),
-		ReaderToken:     secret(r.printable("READER_TOKEN")),
-	}
+	c := read(r)
 	r.refuseUnread()
 	if len(r.problems) > 0 {
 		return Config{}, errors.Join(r.problems...)

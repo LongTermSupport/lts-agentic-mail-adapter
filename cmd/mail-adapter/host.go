@@ -37,7 +37,7 @@ func (wallClock) Now() time.Time { return time.Now() }
 
 // serve answers the reader on the socket until ctx ends. ready is called once it listens.
 func serve(ctx context.Context, environ []string, report func(error), ready func()) (err error) {
-	settings, err := config.Load(environ)
+	settings, err := config.LoadServe(environ)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func listen(ctx context.Context, path string) (net.Listener, error) {
 
 // fetchMail makes one pass from the mailbox into the queue and writes its counts.
 func fetchMail(ctx context.Context, environ []string, stdout io.Writer) (err error) {
-	settings, err := config.Load(environ)
+	settings, err := config.LoadFetch(environ)
 	if err != nil {
 		return err
 	}

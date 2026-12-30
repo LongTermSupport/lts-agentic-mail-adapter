@@ -26,7 +26,10 @@ const (
 	maxAnswerBytes = proxy.MaxRawBytes + 256
 )
 
-var errUnasked = errors.New("service: no served mail has that id")
+var (
+	errUnasked = errors.New("service: no served mail has that id")
+	errFull    = errors.New("service: the answer list is full: nothing passes answers on, so no mail is served")
+)
 
 // Budget allows or refuses one reader job; *budget.Persisted is one.
 type Budget interface {
@@ -69,10 +72,14 @@ func (h *handler) fail(w http.ResponseWriter, err error) {
 func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	var reply []byte
 	var givenUp []string
+	full := false
 	// Nothing to serve is not a failed change: the mails given up stay given up.
 	err := h.Store.Update(func(state *fetch.State) error {
 		var err error
 		givenUp = giveUp(state)
+		if full = len(state.Answers) >= h.MaxAnswers; full {
+			return nil
+		}
 		reply, err = h.take(state)
 		return err
 	})
@@ -85,6 +92,9 @@ func (h *handler) next(w http.ResponseWriter, _ *http.Request) {
 	switch {
 	case err != nil:
 		h.fail(w, err)
+	case full:
+		h.Report(errFull)
+		w.WriteHeader(http.StatusServiceUnavailable)
 	case reply == nil:
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -110,7 +120,7 @@ func giveUp(state *fetch.State) (ids []string) {
 
 // take marks the oldest mail served and returns the reply holding it, nil for none.
 func (h *handler) take(state *fetch.State) ([]byte, error) {
-	if len(state.Items) == 0 || len(state.Answers) >= h.MaxAnswers {
+	if len(state.Items) == 0 {
 		return nil, nil
 	}
 	decision, err := h.Budget.Take(h.Inbox)
