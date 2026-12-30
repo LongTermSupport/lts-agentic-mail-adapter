@@ -1,3 +1,5 @@
+<img src="assets/branding/agentic-favicon.svg" width="48" alt="project icon">
+
 # lts-agentic-mail-adapter
 
 A mail adapter for [lts-agentic-teamchat](https://github.com/LongTermSupport/lts-agentic-teamchat).

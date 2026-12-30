@@ -5,6 +5,7 @@ daemon:
   idle_timeout_seconds: 600  # Auto-shutdown after 10 minutes of inactivity
   log_level: INFO
   project_root: ../../  # Project root relative to this config file (always ../../)
+  unprovisioned_mode: block  # A clone without the daemon denies tool calls until provisioned
 
   stale_file_days: 7  # Remove daemon runtime files older than this (days)
   spend_ledger_retention_days: 90  # Keep each session's spend ledger this long (days)
@@ -44,7 +45,7 @@ daemon:
     enabled: true              # Validate hook inputs (recommended)
     strict_mode: true          # Fail-closed: return errors on validation failures
     log_validation_errors: true
-  expected_version: "3.80.14"  # daemon version this project expects; `provision.sh` installs exactly this
+  expected_version: "3.88.14"  # daemon version this project expects; `provision.sh` installs exactly this
 
 # Built-in handler configuration
 # Handlers run in priority order (lower number = earlier execution)
@@ -215,7 +216,7 @@ handlers:
     human_approval_check:   # A coordinator team seat's push, delete, world-writable chmod or
       enabled: false         # merge into main needs a cited questions-room line a human sent. Off by default pending owner review.
       priority: 21            # Silent with no team seat (a never-answering probe is none). block denies EVERY coordinator
-      options:                # push until fedora-desktop issue 369 lands: the default verifier refuses every cite.
+      options:                # push while the default verifier refuses every cite.
         mode: advise           # off | advise | block
         coordinator_seats_only: true   # arm only coordinator seats (and unreadable roles)
 
@@ -230,14 +231,6 @@ handlers:
       priority: 21            # Silent with no team seat; EnterPlanMode only (ExitPlanMode stays allowed).
 
     lock_file_edit_blocker: # Prevents editing package lock files
-      enabled: true
-      priority: 19
-
-    scratch_keep_marker_guard: # `.scratch-keep` pins a scratch entry for ever: only a human writes it
-      enabled: true
-      priority: 18
-
-    scratch_cap_guard:         # Deny new directory trees in scratch at the block cap (scratch.caps)
       enabled: true
       priority: 19
 
@@ -286,7 +279,7 @@ handlers:
 
     # CODE QUALITY HANDLERS (Priority 25-45) - Optional but recommended
     qa_suppression:        # Unified multi-language QA suppression blocker (11 languages)
-      enabled: false       # Enable for strict code quality control
+      enabled: true        # Enable for strict code quality control
       priority: 30
       # options:
       #   languages:       # Restrict to specific languages (default: ALL)
@@ -368,7 +361,7 @@ handlers:
       priority: 38
 
     tdd_enforcement:       # Enforces test-first development
-      enabled: false       # Enable for strict TDD workflow
+      enabled: true        # Enable for strict TDD workflow
       priority: 32
 
     lsp_enforcement:       # Steers LLMs toward LSP tools instead of Grep/Bash grep
@@ -388,7 +381,7 @@ handlers:
 
     # WORKFLOW HANDLERS (Priority 30-50) - Enable based on your workflow
     plan_number_helper:    # Provides correct next plan number
-      enabled: false       # Enable when using CLAUDE/Plan/ structure
+      enabled: true        # Enable when using CLAUDE/Plan/ structure
       priority: 33
       # Plan directory is the top-level plan_workflow.directory (single source
       # of truth) — no per-handler track_plans_in_project needed.
@@ -402,7 +395,7 @@ handlers:
       priority: 30
 
     agent_isolation_advisor:  # Advises worktree isolation when agents share a checkout
-      enabled: false          # Enable if you dispatch concurrent agents
+      enabled: true           # Enable if you dispatch concurrent agents
       priority: 46
 
     agent_dispatch_recorder:  # Records name -> subagent_type of a named Agent dispatch; silent, never blocks
@@ -516,19 +509,19 @@ handlers:
       priority: 43
 
     plan_qa_edit:          # Stage 1 plan QA lint on PLAN.md writes (Plan 00144)
-      enabled: false       # Enable for projects using CLAUDE/Plan/; policy under plan_workflow.qa
+      enabled: true        # Policy under plan_workflow.qa
       priority: 44
 
     plan_qa_commit_gate:   # Stage 2 cross-file plan checks on git commit (Plan 00144)
-      enabled: false       # Enable for projects using CLAUDE/Plan/; warn-first via plan_workflow.qa
+      enabled: true        # Policy under plan_workflow.qa
       priority: 44
 
     plan_time_estimates:   # Blocks time estimates in plan files
-      enabled: false       # Enable for projects using CLAUDE/Plan/
+      enabled: true        # Enable for projects using CLAUDE/Plan/
       priority: 45
 
     plan_workflow:         # Provides guidance when creating plans
-      enabled: false       # Enable for projects using CLAUDE/Plan/
+      enabled: true        # Enable for projects using CLAUDE/Plan/
       priority: 44
 
     docs_qa_edit:          # EDIT-stage docs QA lint on documentation writes (Plan 00284)
@@ -539,12 +532,16 @@ handlers:
       enabled: false       # Enable via top-level documentation.enabled: true; warn-first via documentation.qa
       priority: 47
 
+    expected_version_commit_gate:  # Refuses a commit whose config is ahead of daemon.expected_version (Plan 00645)
+      enabled: true        # A project without a pin is not judged
+      priority: 48
+
     guard_config_commit_gate:  # Guard weakenings named at commit time (Plan 00412 class 2a)
       enabled: true        # Reports only -- never denies, so it costs nothing when nothing is weakened
       priority: 49
 
     validate_instruction_content: # Blocks ephemeral content in CLAUDE.md/README.md
-      enabled: false       # Enable to prevent implementation logs in instruction files
+      enabled: true        # Enable to prevent implementation logs in instruction files
       priority: 49
 
     npm_command:           # Restricts npm commands to approved list
@@ -552,7 +549,7 @@ handlers:
       priority: 50
 
     markdown_organization: # Enforces markdown file organization rules & plan tracking
-      enabled: false       # Enable for md organization + plan tracking
+      enabled: true        # Enable for md organization + plan tracking
       priority: 51
       # Docs: docs/guides/handlers/markdown_organization.md
       options:
@@ -615,10 +612,6 @@ handlers:
 
   # PostToolUse handlers (run after tool execution)
   post_tool_use:
-    scratch_inventory_refresher:  # Plan 00627 Task 5.1: background scratch inventory refresh after a directory-creating command into scratch
-      enabled: true
-      priority: 42
-
     branch_touch_recorder:  # Plan 00558: creator and touch records in git config, read by WorktreeRemove and the stop guard
       enabled: true
       priority: 40
@@ -638,7 +631,7 @@ handlers:
       #   stuck_after_minutes: 30  # a run queued this long (1..1440) reads as STUCK
 
     lint_on_edit:            # Language-aware lint validation after Write/Edit
-      enabled: false           # Enable for automatic lint validation (Shell, Python, Go, Rust, etc.)
+      enabled: true            # Enable for automatic lint validation (Shell, Python, Go, Rust, etc.)
       priority: 25
       # options:
       #   timeouts:              # Per-language extended-lint timeout override (seconds), default 15
@@ -710,7 +703,7 @@ handlers:
 
     merge_qa_report:  # Post-hoc plan/docs QA report on what a git merge/pull/rebase introduced (Plan 00373)
       enabled: true   # On by default; silent unless plan/docs QA sweeps are active AND the operation introduced attributable drift.
-      priority: 34
+      priority: 45
 
     daemon_sync_after_merge:  # A pull can bring in daemon config the running daemon never loads (Plan 00389)
       enabled: true   # On by default; silent unless the operation actually changed daemon config or handler code.
@@ -989,7 +982,7 @@ handlers:
       priority: 39
 
     critical_thinking_advisory:  # Periodic advisory encouraging critical evaluation
-      enabled: false              # Enable for critical thinking nudges on substantial prompts
+      enabled: true               # Enable for critical thinking nudges on substantial prompts
       priority: 55
 
     idle_housekeeping_advisory:  # BETA: report-first idle housekeeping (Plan 00161)
@@ -1004,7 +997,7 @@ handlers:
         stale_worktree_days: 7        # a worktree whose branch has no commit for this many days is stale
         # Plan 00470 Task 4.1 follow-ups: report-only, nothing is ever deleted. Each
         # finding prints the command a human may choose to run.
-        report_stale_scratch: true    # false drops the scratch-sweep due-entries section (read from its inventory)
+        report_stale_scratch: true    # false drops the scratch entry count
         report_gone_branch_refs: true # false drops the refs/integration/changed-green/* of deleted branches
 
     focus_mode_trigger:  # `hooks-daemon focus <task>` / `focus off` at the start of a prompt turns the session's focus mode on or off (Plan 00501)
@@ -1037,10 +1030,9 @@ handlers:
             enabled: false
           - id: commit-push-cadence
             enabled: false
-          # Unconfirmed expired-scratch cleanup: the deleting housekeeping step
-          # (`housekeeping --run scratch-sweep-apply`) runs without asking. The
-          # sweep is the safety net; seats still remove their own finished
-          # scratch directly with `rm`, never another seat's.
+          # Removing your own finished scratch with `rm` without asking. The
+          # daemon removes the rest by each entry's declared time limit; never
+          # another seat's.
           - id: scratch-expired-cleanup
             enabled: false
           # Automatic upgrades to the latest published release, via the
@@ -1391,11 +1383,20 @@ pseudo_events:
 # markdown_organization, validate_plan_number, ...) AND deploys the CLAUDE/Plan/
 # scaffold + mkplan.bash on install/upgrade. The directory here is authoritative
 # — do not duplicate it in per-handler options.
-# plan_workflow:
-#   enabled: true
-#   directory: "CLAUDE/Plan"
-#   workflow_docs: "CLAUDE/PlanWorkflow.md"
-#   enforce_claude_code_sync: false
+plan_workflow:
+  enabled: true
+  directory: CLAUDE/Plan
+  workflow_docs: CLAUDE/Plan/CLAUDE.md
+  qa:
+    enabled: true
+    completed_dir: Completed
+    cancelled_dir: Cancelled
+    edit_mode: block
+    commit_gate_mode: block
+    sweep_mode: advise
+    staleness_days: 30
+    journal:
+      enabled: true
 
 # Crons the daemon re-asserts each session (Plan 00384). Off by default. Claude
 # Code crons live in session memory only, so declared jobs are stated at session
