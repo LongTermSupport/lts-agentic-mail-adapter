@@ -203,6 +203,43 @@ func TestParseErrorsDoNotEchoInput(t *testing.T) {
 	}
 }
 
+// The sanitiser defangs links on the way in; the answer must not be able to bring a live one back
+// into text a chat client shows (review L1).
+func TestParseLinkShapes(t *testing.T) {
+	cases := []struct {
+		name, text string
+		accept     bool
+	}{
+		{"http", "see http://e.example.org", false},
+		{"https in capitals", "see HTTPS://e.example.org", false},
+		{"ftp", "ftp://e.example.org/f", false},
+		{"javascript", "javascript:alert(1)", false},
+		{"data url", "data:text/html,x", false},
+		{"mail link", "mailto:a@example.org", false},
+		{"bare www host", "go to www.example.org", false},
+		{"markdown link", "[here](e.example.org)", false},
+		{"markdown image", "![x](y)", false},
+		{"defanged stays", "link to hxxps://e.example.org", true},
+		{"prose colon", "Data: the Q3 report", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, in := range []string{
+				`{"summary":"` + c.text + `","kind":"notice","facts":[]}`,
+				`{"summary":"s","kind":"notice","facts":[{"key":"k","value":"` + c.text + `"}]}`,
+			} {
+				_, err := Parse([]byte(in))
+				if c.accept && err != nil {
+					t.Fatalf("refused %q: %v", in, err)
+				}
+				if !c.accept && !errors.Is(err, ErrSchema) {
+					t.Fatalf("accepted %q (err %v)", in, err)
+				}
+			}
+		})
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	seeds := []string{
 		valid, "", "{}", "[]", "null", "\xef\xbb\xbf" + valid, "{\"summary\":\"\x00\"}",
