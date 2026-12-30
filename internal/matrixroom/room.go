@@ -94,7 +94,8 @@ func (r *Room) Post(ctx context.Context, id, text string) (err error) {
 	switch response.StatusCode {
 	case http.StatusOK:
 		return nil
-	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+	// Only the size is the line's own fault; a bad request may be a wrong setting.
+	case http.StatusRequestEntityTooLarge:
 		return fmt.Errorf("%w: %w: status %d", ErrNotSent, mailin.ErrRefused, response.StatusCode)
 	}
 	return fmt.Errorf("%w: status %d", ErrNotSent, response.StatusCode)

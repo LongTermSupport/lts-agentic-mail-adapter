@@ -59,7 +59,8 @@ func TestAPostIsOnePlainTextEventThatMentionsNoOne(t *testing.T) {
 
 func TestOnlyALineThatCannotBeTakenIsRefusedForGood(t *testing.T) {
 	for status, forGood := range map[int]bool{
-		http.StatusBadRequest:            true,
+		// A bad request may be a wrong setting, which must not empty the queue.
+		http.StatusBadRequest:            false,
 		http.StatusRequestEntityTooLarge: true,
 		http.StatusUnauthorized:          false,
 		http.StatusForbidden:             false,

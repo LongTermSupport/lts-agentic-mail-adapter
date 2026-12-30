@@ -135,7 +135,7 @@ type Reader struct {
 	Token  Secret
 }
 
-// LoadReader is Load for the reader seat. Any other MAIL_ADAPTER_ variable is refused,
+// LoadReader is LoadServe for the reader seat. Any other MAIL_ADAPTER_ variable is refused,
 // so a mailbox password that strayed into the reader's environment stops the start.
 func LoadReader(environ []string) (Reader, error) {
 	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
