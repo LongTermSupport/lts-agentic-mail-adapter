@@ -1,6 +1,8 @@
 # Plan 00001: the mail adapter
 
-**Status**: Draft. Nothing is built.
+**Status**: Not Started
+
+The plan is a draft and nothing is built.
 
 ## Scope
 
