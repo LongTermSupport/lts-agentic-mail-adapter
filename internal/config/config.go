@@ -97,7 +97,7 @@ func LoadReader(environ []string) (Reader, error) {
 }
 
 type reader struct {
-	vars    map[string]string
+	vars     map[string]string
 	read     map[string]bool
 	problems []error
 }
