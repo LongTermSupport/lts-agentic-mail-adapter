@@ -43,6 +43,7 @@ func closeConn(t *testing.T, c net.Conn) {
 }
 
 func serve(t *testing.T, conn net.Conn, script []step, done chan<- struct{}) {
+	t.Helper()
 	defer close(done)
 	defer closeConn(t, conn)
 	r := bufio.NewReader(conn)
