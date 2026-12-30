@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,16 +27,16 @@ func hostEnv(t *testing.T) (environ []string, socket string) {
 		}
 	})
 	socket = filepath.Join(directory, "a.sock")
-	for name, value := range map[string]string{
-		"IMAP_HOST": "127.0.0.1", "IMAP_PORT": "1", "IMAP_TLS_NAME": "mail.example.org",
-		"IMAP_USER": "team@example.org", "IMAP_PASSWORD": word, "IMAP_MAILBOX": "INBOX",
-		"INBOX_ID": "team", "MAX_MESSAGE_BYTES": "1000", "BUDGET_PER_DAY": "5",
-		"BUDGET_PER_INBOX_PER_DAY": "5", "BUDGET_RESERVE": "0",
-		"BUDGET_STATE_FILE": filepath.Join(directory, "budget.json"),
-		"QUEUE_FILE":        filepath.Join(directory, "queue.json"),
-		"QUEUE_MAX":         "5", "SOCKET": socket, "READER_TOKEN": word,
+	for _, setting := range []string{
+		"IMAP_HOST=127.0.0.1", "IMAP_PORT=1", "IMAP_TLS_NAME=mail.example.org",
+		"IMAP_USER=team@example.org", "IMAP_PASSWORD=" + word, "IMAP_MAILBOX=INBOX",
+		"INBOX_ID=team", "MAX_MESSAGE_BYTES=1000",
+		"BUDGET_PER_DAY=5", "BUDGET_PER_INBOX_PER_DAY=5", "BUDGET_RESERVE=0",
+		"BUDGET_STATE_FILE=" + filepath.Join(directory, "budget.json"),
+		"QUEUE_FILE=" + filepath.Join(directory, "queue.json"),
+		"QUEUE_MAX=5", "SOCKET=" + socket, "READER_TOKEN=" + word,
 	} {
-		environ = append(environ, "MAIL_ADAPTER_"+name+"="+value)
+		environ = append(environ, "MAIL_ADAPTER_"+setting)
 	}
 	return environ, socket
 }
@@ -79,7 +78,7 @@ func TestServeListensOnTheSocketUntilStopped(t *testing.T) {
 		t.Fatalf("found %v, %v", found, err)
 	}
 	stop()
-	if err := <-done; err != nil && err != http.ErrServerClosed {
+	if err := <-done; err != nil {
 		t.Fatalf("serve: %v", err)
 	}
 }
