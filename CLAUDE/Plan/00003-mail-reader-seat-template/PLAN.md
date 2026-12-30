@@ -89,7 +89,12 @@ The reader's MCP server is a client of the adapter over one network address. The
 only in the environment of the adapter service on the adapter's host
 (`MAIL_ADAPTER_IMAP_PASSWORD`, supplied at deploy time). It is in no repository, no file or environment
 of the reader's container, no argument of the MCP server and no tool result, so the model cannot read
-it.
+it. The program that fetches mail runs outside the seat's container.
+
+### No verdict from the mail server is used yet
+
+The parser hands the sanitiser no verdict header, and nothing decides anything from one. A header
+section with a bare CR or a bare LF will never carry a verdict.
 
 ## What the template holds
 
@@ -157,6 +162,7 @@ which tools exist. The hooks daemon is built into the image: the seat has no way
 - [ ] Text from one mail is not available when the next is read.
 - [ ] Every `mail_next` result marks the mail's content as TOTALLY UNTRUSTED, and a test shows that no
   mail can end that mark.
+- [ ] No verdict header of a mail reaches the reader, whatever its line endings, and a test shows it.
 
 ## Delivery & Milestones
 
