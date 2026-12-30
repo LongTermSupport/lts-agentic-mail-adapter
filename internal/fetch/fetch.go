@@ -110,13 +110,20 @@ func read(ctx context.Context, box Mailbox, uid uint32, limit int) (mail sanitis
 	if err != nil {
 		return mail, false, err
 	}
-	message, parseErr := mailparse.Parse(raw)
-	if parseErr != nil {
-		return mail, false, nil
+	mail, judged = judge(raw)
+	return mail, judged, nil
+}
+
+// judge parses and sanitises one message; false means it cannot be judged. Why is not
+// kept: the parsers' errors are all of one consequence, the mail is passed over.
+func judge(raw []byte) (sanitise.Sanitised, bool) {
+	message, err := mailparse.Parse(raw)
+	if err != nil {
+		return sanitise.Sanitised{}, false
 	}
-	mail, judgeErr := sanitise.Sanitise(message)
-	if judgeErr != nil {
-		return sanitise.Sanitised{}, false, nil
+	mail, err := sanitise.Sanitise(message)
+	if err != nil {
+		return sanitise.Sanitised{}, false
 	}
-	return mail, true, nil
+	return mail, true
 }
