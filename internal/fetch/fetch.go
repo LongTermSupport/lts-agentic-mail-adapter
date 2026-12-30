@@ -104,31 +104,57 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 			return report, fmt.Errorf("fetch: message: %w", err)
 		}
 		id := fmt.Sprintf("%d-%d", opened.UIDValidity, uid)
-		taken, full := false, false
-		if err := store.Update(func(state *State) error {
-			// A pass that ran beside this one may have taken it already, or the last room.
-			taken = state.UIDValidity == opened.UIDValidity && uid <= state.LastUID
-			full = !taken && judged && len(state.Items) >= o.MaxQueued
-			if taken || full {
-				return nil
-			}
-			state.UIDValidity, state.LastUID = opened.UIDValidity, uid
-			if judged {
-				state.Items = append(state.Items, Item{ID: id, Mail: mail})
-			}
-			return nil
-		}); err != nil {
+		var item *Item
+		if judged {
+			item = &Item{ID: id, Mail: mail}
+		}
+		done, err := keep(store, opened.UIDValidity, uid, item, o.MaxQueued)
+		if err != nil {
 			return report, fmt.Errorf("fetch: save: %w", err)
 		}
-		switch {
-		case full:
+		switch done {
+		case noRoom:
 			report.Full = true
 			return report, nil
-		case !taken:
+		case dealtWith:
 			report.count(id, judged, o.OnSkip)
+		case takenBeside:
 		}
 	}
 	return report, nil
+}
+
+// outcome is what became of a mail when it was to be kept.
+type outcome int
+
+const (
+	// dealtWith: the cursor is past it, and it is queued if it could be judged.
+	dealtWith outcome = iota + 1
+	// takenBeside: a pass that ran beside this one dealt with it already.
+	takenBeside
+	// noRoom: a pass that ran beside this one filled the queue.
+	noRoom
+)
+
+// keep moves the cursor past the mail uid and queues item, which is nil for a mail passed
+// over.
+func keep(store Store, validity, uid uint32, item *Item, maxQueued int) (done outcome, err error) {
+	err = store.Update(func(state *State) error {
+		switch {
+		case state.UIDValidity == validity && uid <= state.LastUID:
+			done = takenBeside
+		case item != nil && len(state.Items) >= maxQueued:
+			done = noRoom
+		default:
+			done = dealtWith
+			state.UIDValidity, state.LastUID = validity, uid
+			if item != nil {
+				state.Items = append(state.Items, *item)
+			}
+		}
+		return nil
+	})
+	return done, err
 }
 
 // count adds one mail that is done with, queued or passed over, and names the latter.
