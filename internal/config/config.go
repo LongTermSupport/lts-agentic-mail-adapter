@@ -1,8 +1,17 @@
-// Package config reads the adapter's configuration from its environment.
+// Package config reads the adapter's configuration from its environment. It is strict:
+// every variable is required, none is defaulted, an unknown or repeated MAIL_ADAPTER_
+// variable is refused, and no error carries a value.
 package config
 
 import (
 	"errors"
+	"fmt"
+	"net"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/budget"
 )
@@ -10,13 +19,27 @@ import (
 // ErrConfig marks every problem with the configuration.
 var ErrConfig = errors.New("config: the configuration is not usable")
 
-var errNotBuilt = errors.New("config: not built")
+// prefix marks the variables that are this program's.
+const prefix = "MAIL_ADAPTER_"
 
-// Secret is a value that does not print.
-type Secret struct{}
+// maxMessageCeiling is the largest message size that may be configured.
+const maxMessageCeiling = 32 << 20
+
+const redacted = "[redacted]"
+
+// Secret is a value that does not print: every fmt verb and JSON give a placeholder.
+type Secret struct{ value string }
 
 // Reveal returns the value, for the one place that has to send it.
-func (s Secret) Reveal() string { return "" }
+func (s Secret) Reveal() string { return s.value }
+
+// Format writes the placeholder whatever the verb.
+func (s Secret) Format(f fmt.State, _ rune) {
+	fmt.Fprint(f, redacted)
+}
+
+// MarshalJSON writes the placeholder.
+func (s Secret) MarshalJSON() ([]byte, error) { return []byte(strconv.Quote(redacted)), nil }
 
 // Config is the inbound adapter's configuration.
 type Config struct {
@@ -30,5 +53,150 @@ type Config struct {
 	BudgetStateFile string
 }
 
-// Load reads the configuration from environment entries of the form NAME=value.
-func Load(_ []string) (Config, error) { return Config{}, errNotBuilt }
+// Load reads the configuration from environment entries of the form NAME=value, as
+// os.Environ gives them. It reports every problem at once.
+func Load(environ []string) (Config, error) {
+	r := &reader{vars: map[string]string{}, read: map[string]bool{}}
+	r.collect(environ)
+	c := Config{
+		IMAPAddress:     r.address("IMAP_ADDRESS"),
+		IMAPUser:        r.printable("IMAP_USER"),
+		IMAPPassword:    Secret{value: r.printable("IMAP_PASSWORD")},
+		IMAPMailbox:     r.printable("IMAP_MAILBOX"),
+		InboxID:         r.inboxID("INBOX_ID"),
+		MaxMessageBytes: r.messageBytes("MAX_MESSAGE_BYTES"),
+		Budget:          r.limits(),
+		BudgetStateFile: r.absolutePath("BUDGET_STATE_FILE"),
+	}
+	r.refuseUnread()
+	if len(r.problems) > 0 {
+		return Config{}, errors.Join(r.problems...)
+	}
+	return c, nil
+}
+
+type reader struct {
+	vars     map[string]string
+	read     map[string]bool
+	problems []error
+}
+
+func (r *reader) fail(name, why string) {
+	r.problems = append(r.problems, fmt.Errorf("%w: %s%s %s", ErrConfig, prefix, name, why))
+}
+
+func (r *reader) collect(environ []string) {
+	for _, entry := range environ {
+		full, value, _ := strings.Cut(entry, "=")
+		name, ours := strings.CutPrefix(full, prefix)
+		if !ours {
+			continue
+		}
+		if _, seen := r.vars[name]; seen {
+			r.fail(name, "is set twice")
+		}
+		r.vars[name] = value
+	}
+}
+
+// refuseUnread refuses what is set and was not read: a misspelt name is not ignored.
+func (r *reader) refuseUnread() {
+	var unknown []string
+	for name := range r.vars {
+		if !r.read[name] {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	for _, name := range unknown {
+		r.fail(name, "is not a known variable")
+	}
+}
+
+// text returns a required value; ok is false when it is missing or empty.
+func (r *reader) text(name string) (value string, ok bool) {
+	r.read[name] = true
+	value = r.vars[name]
+	if value == "" {
+		r.fail(name, "is not set")
+		return "", false
+	}
+	return value, true
+}
+
+// printable is a required value of printable ASCII, which is what IMAP can be sent.
+func (r *reader) printable(name string) string {
+	value, ok := r.text(name)
+	if ok && strings.ContainsFunc(value, func(c rune) bool { return c < ' ' || c > '~' }) {
+		r.fail(name, "is not printable ASCII")
+	}
+	return value
+}
+
+func (r *reader) address(name string) string {
+	value, ok := r.text(name)
+	if !ok {
+		return ""
+	}
+	// The parse error would repeat the value, so it is not passed on.
+	host, port, err := net.SplitHostPort(value)
+	if n, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil || n == 0 || host == "" {
+		r.fail(name, "is not host:port")
+	}
+	return value
+}
+
+func (r *reader) inboxID(name string) string {
+	value := r.printable(name)
+	if len(value) > budget.MaxInboxIDLen {
+		r.fail(name, "is too long")
+	}
+	return value
+}
+
+func (r *reader) number(name string) (int, bool) {
+	value, ok := r.text(name)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		r.fail(name, "is not a whole number")
+		return 0, false
+	}
+	return n, true
+}
+
+func (r *reader) messageBytes(name string) int {
+	n, ok := r.number(name)
+	if ok && (n <= 0 || n > maxMessageCeiling) {
+		r.fail(name, fmt.Sprintf("is outside 1..%d", maxMessageCeiling))
+	}
+	return n
+}
+
+// stopped is a clock for checking limits with budget.New, which does not read it.
+type stopped struct{}
+
+func (stopped) Now() time.Time { return time.Time{} }
+
+func (r *reader) limits() budget.Limits {
+	perDay, dayOK := r.number("BUDGET_PER_DAY")
+	perInbox, inboxOK := r.number("BUDGET_PER_INBOX_PER_DAY")
+	reserve, reserveOK := r.number("BUDGET_RESERVE")
+	l := budget.Limits{PerDay: perDay, PerInboxPerDay: perInbox, Reserve: reserve}
+	if dayOK && inboxOK && reserveOK {
+		if _, err := budget.New(stopped{}, l); err != nil {
+			r.problems = append(r.problems, fmt.Errorf("%w: %sBUDGET_*: %w", ErrConfig, prefix, err))
+		}
+	}
+	return l
+}
+
+func (r *reader) absolutePath(name string) string {
+	value, ok := r.text(name)
+	if ok && !filepath.IsAbs(value) {
+		r.fail(name, "is not an absolute path")
+	}
+	return value
+}
