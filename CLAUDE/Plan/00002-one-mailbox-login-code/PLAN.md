@@ -27,7 +27,7 @@ mailbox password.
 
 **Where it runs: on the mail server**, as its own unprivileged system user. The agent's side holds one
 SSH key, limited on the server to this one command with no shell, no forwarding and no arguments taken
-from the caller.
+from the caller (a forced command that ignores `SSH_ORIGINAL_COMMAND`).
 
 This keeps the IMAP port closed to every other machine: the command connects from the server itself.
 The password is a file only the command's user can read, passed to the command on stdin, never on a
@@ -41,11 +41,14 @@ posts the code to a room, which stores the code in the room's history and needs 
 **What it prints**: the code, matching a fixed digit pattern, or one fixed refusal word. All of these
 must hold:
 
-- the message carries the server's own pass result for the configured sender's domain (a From line
-  alone is forgeable), and only the server's own result header counts;
+- the message carries the server's own DKIM or DMARC pass, aligned to the configured sender's domain
+  (a From line alone is forgeable, and an SPF pass alone does not prove it), and only the server's own
+  result header counts;
 - the sender address and the subject match the configured values exactly;
 - the server received it no more than the configured few minutes ago (not the message's own date);
-- it is the newest such message, and its code has not been released before.
+- it is the newest such message, and no code has been released from it before. The record of
+  releases keys on the message's identity, never on the code or a hash of it (a short code is found
+  from its hash by trying them all).
 
 Each release and refusal is logged with its time, never with the code or any mail text.
 
