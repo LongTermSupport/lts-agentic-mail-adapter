@@ -1,0 +1,152 @@
+package fetch
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/imapread"
+)
+
+type mailbox struct {
+	validity uint32
+	mails    map[uint32]string
+	fail     map[uint32]error
+	examined string
+}
+
+func (m *mailbox) Examine(_ context.Context, name string) (imapread.Mailbox, error) {
+	m.examined = name
+	return imapread.Mailbox{UIDValidity: m.validity}, nil
+}
+
+func (m *mailbox) SearchAfter(_ context.Context, after uint32) ([]uint32, error) {
+	var uids []uint32
+	for uid := range m.mails {
+		if uid > after {
+			uids = append(uids, uid)
+		}
+	}
+	slices.Sort(uids)
+	return uids, nil
+}
+
+func (m *mailbox) Fetch(_ context.Context, uid uint32, _ int) ([]byte, error) {
+	return []byte(m.mails[uid]), m.fail[uid]
+}
+
+type store struct {
+	state State
+	found bool
+	err   error
+}
+
+func (s *store) Load() (State, bool, error) { return s.state, s.found, nil }
+
+func (s *store) Save(state State) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.state, s.found = state, true
+	s.state.Items = slices.Clone(state.Items)
+	return nil
+}
+
+func mail(subject string) string {
+	return "From: a@example.org\r\nSubject: " + subject + "\r\n\r\nbody\r\n"
+}
+
+var options = Options{Mailbox: "INBOX", MaxMessageBytes: 1000, MaxQueued: 10}
+
+func pass(t *testing.T, box *mailbox, s *store, o Options) Report {
+	t.Helper()
+	report, err := Pass(context.Background(), box, s, o)
+	if err != nil {
+		t.Fatalf("Pass: %v", err)
+	}
+	return report
+}
+
+func subjects(s *store) []string {
+	var out []string
+	for _, item := range s.state.Items {
+		out = append(out, item.ID+" "+item.Mail.Subject)
+	}
+	return out
+}
+
+func TestNewMailIsQueuedOnceInOrder(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{3: mail("two"), 1: mail("one")}}
+	s := &store{}
+	if got := pass(t, box, s, options); got != (Report{Queued: 2}) || box.examined != "INBOX" {
+		t.Fatalf("report %+v", got)
+	}
+	box.mails[4] = mail("three")
+	if got := pass(t, box, s, options); got != (Report{Queued: 1}) {
+		t.Fatalf("report %+v", got)
+	}
+	if want := []string{"7-1 one", "7-3 two", "7-4 three"}; !slices.Equal(subjects(s), want) || s.state.LastUID != 4 {
+		t.Fatalf("queue %q, last %d", subjects(s), s.state.LastUID)
+	}
+}
+
+func TestAMailThatCannotBeJudgedIsSkippedForGood(t *testing.T) {
+	box := &mailbox{
+		validity: 7,
+		mails:    map[uint32]string{1: "no colon here\r\n\r\n", 2: "Subject: no sender\r\n\r\nx\r\n", 3: "", 4: "", 5: mail("good")},
+		fail:     map[uint32]error{3: imapread.ErrTooLarge, 4: imapread.ErrGone},
+	}
+	s := &store{}
+	if got := pass(t, box, s, options); got != (Report{Queued: 1, Skipped: 4}) || s.state.LastUID != 5 {
+		t.Fatalf("report %+v, last %d", got, s.state.LastUID)
+	}
+}
+
+func TestABareCROrLFCarriesNoVerdict(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{
+		1: "From: a@example.org\r\nSubject: s\rX-Spam-Status: No\r\n\r\nx\r\n",
+		2: "From: a@example.org\r\nSubject: s\nX-Spam-Status: No\r\n\r\nx\r\n",
+	}}
+	s := &store{}
+	pass(t, box, s, options)
+	for _, item := range s.state.Items {
+		for header := range item.Mail.Headers {
+			if strings.HasPrefix(strings.ToLower(header), "x-spam") {
+				t.Errorf("%s: %s was queued", item.ID, header)
+			}
+		}
+	}
+}
+
+func TestAFullQueueLeavesTheRestInTheMailbox(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one"), 2: mail("two")}}
+	s := &store{}
+	o := options
+	o.MaxQueued = 1
+	if got := pass(t, box, s, o); got != (Report{Queued: 1, Full: true}) || s.state.LastUID != 1 {
+		t.Fatalf("report %+v, last %d", got, s.state.LastUID)
+	}
+}
+
+func TestAFailureKeepsWhatWasDoneAndNothingMore(t *testing.T) {
+	broken := errors.New("broken")
+	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one"), 2: mail("two")}, fail: map[uint32]error{2: broken}}
+	s := &store{}
+	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, broken) || s.state.LastUID != 1 {
+		t.Fatalf("err %v, last %d", err, s.state.LastUID)
+	}
+	s = &store{err: broken}
+	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, broken) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAReplacedMailboxStopsThePass(t *testing.T) {
+	s := &store{state: State{UIDValidity: 6, LastUID: 9}, found: true}
+	box := &mailbox{validity: 7, mails: map[uint32]string{10: mail("x")}}
+	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, ErrMailboxReplaced) || s.state.LastUID != 9 {
+		t.Fatalf("err %v, state %+v", err, s.state)
+	}
+}
