@@ -180,6 +180,21 @@ func TestPostPutsTheWaitingAnswersInTheRoom(t *testing.T) {
 	if code != 0 || out != "posted 1\n" || errs != "" || len(lines) != 1 {
 		t.Fatalf("code %d, out %q, errs %q, lines %q", code, out, errs, lines)
 	}
+	// A pipe is not waited on, and a link is not followed.
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatalf("Mkfifo: %v", err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(bundle, link); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	for _, path := range []string{pipe, link} {
+		code, _, errs = exec(t, []string{"post"}, prefixed("BUS_BUNDLE_FILE="+path, "QUEUE_FILE="+queue), "")
+		if code != 1 || !strings.Contains(errs, "post: bundle") || strings.Contains(errs, word) {
+			t.Fatalf("%s: code %d, errs %q", path, code, errs)
+		}
+	}
 	// A file that others can read is not used.
 	if err := os.Chmod(bundle, 0o640); err != nil {
 		t.Fatalf("Chmod: %v", err)

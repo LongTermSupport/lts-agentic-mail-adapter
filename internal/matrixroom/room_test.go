@@ -2,11 +2,14 @@ package matrixroom
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
 	"maps"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -132,14 +135,26 @@ func TestARefusedLoginRefusesNoLineForGood(t *testing.T) {
 	}
 }
 
+// strangerAuthority is a certificate that signed nothing the test server holds.
+func strangerAuthority(t *testing.T) string {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der, err := x509.CreateCertificate(nil, template, template, public, private)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
 func TestOnlyTheBundlesAuthorityIsTrusted(t *testing.T) {
 	h := &homeserver{status: http.StatusOK}
 	server := httptest.NewTLSServer(h)
 	t.Cleanup(server.Close)
-	other := httptest.NewTLSServer(h)
-	t.Cleanup(other.Close)
-	// Every test server shares one certificate, so a wrong authority is a wrong name.
-	room, err := Open(bundle(t, seatFor(strings.Replace(server.URL, "127.0.0.1", "localhost", 1), string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}))), "token"))
+	room, err := Open(bundle(t, seatFor(server.URL, strangerAuthority(t)), "token"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

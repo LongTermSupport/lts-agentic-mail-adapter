@@ -152,9 +152,10 @@ func postAnswers(ctx context.Context, environ []string, stdout io.Writer) error 
 	return passErr
 }
 
-// readPrivate reads a bounded file that only its owner may open.
+// readPrivate reads a bounded file of this user's that no one else may open. A link is not
+// followed, and a pipe is not waited on.
 func readPrivate(path string) (data []byte, err error) {
-	file, err := os.Open(filepath.Clean(path))
+	file, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("post: bundle: %w", err)
 	}
@@ -163,7 +164,8 @@ func readPrivate(path string) (data []byte, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("post: bundle: %w", err)
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+	owner, known := info.Sys().(*syscall.Stat_t)
+	if !known || int(owner.Uid) != os.Geteuid() || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
 		return nil, errors.New("post: bundle: not a file only its owner can open")
 	}
 	data, err = io.ReadAll(io.LimitReader(file, maxBundleBytes+1))
