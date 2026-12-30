@@ -115,11 +115,14 @@ var harmless = strings.NewReplacer(
 	"*", "+", "_", "-", "~", "-", "|", "/", "#", "no.", "\\", "/",
 )
 
+// dots are the full stops a domain name may be written with.
+var dots = strings.NewReplacer("。", ".", "．", ".", "｡", ".")
+
 // inert makes the reader's text unable to mention, link or format: besides the signs
-// replaced, a colon is followed by a space and a dot inside a word is bracketed, so that
-// no address, room name or domain is left whole.
+// replaced, a colon is followed by a space and a dot with something on both sides is
+// bracketed, so that no address, room name or domain is left whole.
 func inert(text string) string {
-	runes := []rune(harmless.Replace(text))
+	runes := []rune(harmless.Replace(dots.Replace(text)))
 	var out strings.Builder
 	for i, r := range runes {
 		switch {
@@ -134,8 +137,9 @@ func inert(text string) string {
 	return out.String()
 }
 
+// inWord is anything a name could hold: a domain may be written with a symbol.
 func inWord(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || r == '-'
+	return !unicode.IsSpace(r) && r != '.'
 }
 
 func encode(out line) (string, error) {

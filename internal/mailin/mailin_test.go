@@ -101,6 +101,23 @@ func TestTheReadersTextCannotBeLiveInTheRoom(t *testing.T) {
 	}
 }
 
+func TestEverySignAClientFormatsOrLinksByIsSpelledOut(t *testing.T) {
+	s, r := answers("1-1"), &room{}
+	s.state.Answers[0].Result.Summary = `a_b ~c~ ||d|| e\f ☃.net evil。com x．y z｡w. End.`
+	if _, err := PassOn(context.Background(), s, r); err != nil {
+		t.Fatalf("PassOn: %v", err)
+	}
+	for _, live := range []string{"a_b", "~", "|", `\\`, "☃.net", "。", "．", "｡"} {
+		if strings.Contains(r.texts[0], live) {
+			t.Errorf("%q survives in %q", live, r.texts[0])
+		}
+	}
+	// A full stop that ends a sentence stays.
+	if !strings.Contains(r.texts[0], "End.") {
+		t.Errorf("%q", r.texts[0])
+	}
+}
+
 func TestTheLineFitsAChatMessage(t *testing.T) {
 	s, r := answers("1-1"), &room{}
 	s.state.Answers[0].Result.Summary = strings.Repeat("\U0001F600", proxy.MaxSummaryRunes)

@@ -157,6 +157,11 @@ func (r *Room) call(ctx context.Context, method, address string, body []byte) (s
 	request.Header.Set("Content-Type", "application/json")
 	response, err := r.http.Do(request)
 	if err != nil {
+		// The client's error quotes the address, which names the server and the room.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
 		return 0, nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()

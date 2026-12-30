@@ -104,7 +104,12 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 			return report, fmt.Errorf("fetch: message: %w", err)
 		}
 		id := fmt.Sprintf("%d-%d", opened.UIDValidity, uid)
+		taken := false
 		if err := store.Update(func(state *State) error {
+			// A pass that ran beside this one may have taken it already.
+			if taken = state.UIDValidity == opened.UIDValidity && uid <= state.LastUID; taken {
+				return nil
+			}
 			state.UIDValidity, state.LastUID = opened.UIDValidity, uid
 			if judged {
 				state.Items = append(state.Items, Item{ID: id, Mail: mail})
@@ -113,7 +118,9 @@ func Pass(ctx context.Context, box Mailbox, store Store, o Options) (Report, err
 		}); err != nil {
 			return report, fmt.Errorf("fetch: save: %w", err)
 		}
-		report.count(id, judged, o.OnSkip)
+		if !taken {
+			report.count(id, judged, o.OnSkip)
+		}
 	}
 	return report, nil
 }

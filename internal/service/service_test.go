@@ -150,6 +150,10 @@ func TestNoMailNoBudgetOrAFullAnswerListServeNothing(t *testing.T) {
 	if got := r.next(); got != nothing || r.store.state.Items[0].Served != 0 {
 		t.Fatalf("no budget: %+v", got)
 	}
+	// Mail that waits for want of budget is said, or it looks like an empty queue.
+	if len(r.failures) != 1 || !strings.Contains(r.failures[0].Error(), "budget") {
+		t.Fatalf("reported %v", r.failures)
+	}
 	r = newRig("a")
 	r.store.state.Answers = []fetch.Answer{{ID: "x"}, {ID: "y"}}
 	// Nothing passes the answers on: that is a fault to see, not an empty queue.

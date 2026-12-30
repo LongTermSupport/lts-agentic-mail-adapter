@@ -159,7 +159,7 @@ func TestOnlyTheBundlesAuthorityIsTrusted(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	err = room.Post(context.Background(), "7-1", "a line")
-	if err == nil || strings.Contains(err.Error(), word) || len(h.requests) != 0 {
+	if err == nil || strings.Contains(err.Error(), word) || strings.Contains(err.Error(), "example.org") || len(h.requests) != 0 {
 		t.Fatalf("%v, %q", err, h.requests)
 	}
 }

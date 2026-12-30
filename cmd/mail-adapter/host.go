@@ -205,11 +205,14 @@ func fetchMail(ctx context.Context, environ []string, stdout io.Writer) (err err
 		// A person looks a mail up by its id; nothing of the mail is written.
 		OnSkip: func(id string) { skipped = append(skipped, id) },
 	})
-	if err != nil {
-		return err
+	// Written even when the pass failed: a mail passed over is not read again, so this is
+	// the one time it is named.
+	_, printErr := fmt.Fprintf(stdout, "queued %d, skipped %d %v, full %t\n", counted.Queued, counted.Skipped, skipped, counted.Full)
+	if printErr != nil {
+		printErr = fmt.Errorf("fetch: report: %w", printErr)
 	}
-	if _, err := fmt.Fprintf(stdout, "queued %d, skipped %d %v, full %t\n", counted.Queued, counted.Skipped, skipped, counted.Full); err != nil {
-		return fmt.Errorf("fetch: report: %w", err)
+	if err != nil || printErr != nil {
+		return errors.Join(err, printErr)
 	}
 	return client.Logout(ctx)
 }

@@ -195,6 +195,15 @@ func TestPostPutsTheWaitingAnswersInTheRoom(t *testing.T) {
 			t.Fatalf("%s: code %d, errs %q", path, code, errs)
 		}
 	}
+	// A file far larger than a bundle is not read whole.
+	large := filepath.Join(t.TempDir(), "large")
+	if err := os.WriteFile(large, []byte(strings.Repeat(" ", maxBundleBytes)+content), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	code, _, errs = exec(t, []string{"post"}, prefixed("BUS_BUNDLE_FILE="+large, "QUEUE_FILE="+queue), "")
+	if code != 1 || !strings.Contains(errs, "too large") {
+		t.Fatalf("code %d, errs %q", code, errs)
+	}
 	// A file that others can read is not used.
 	if err := os.Chmod(bundle, 0o640); err != nil {
 		t.Fatalf("Chmod: %v", err)

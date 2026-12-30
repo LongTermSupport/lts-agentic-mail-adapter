@@ -128,6 +128,7 @@ func (h *handler) take(state *fetch.State) ([]byte, error) {
 		return nil, fmt.Errorf("service: budget: %w", err)
 	}
 	if !decision.Allowed {
+		h.Report(fmt.Errorf("service: budget spent, mail waits: %v", decision.Reason))
 		return nil, nil
 	}
 	state.Items[0].Served++

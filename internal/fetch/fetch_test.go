@@ -15,6 +15,7 @@ type mailbox struct {
 	mails    map[uint32]string
 	fail     map[uint32]error
 	examined string
+	onFetch  func()
 }
 
 func (m *mailbox) Examine(_ context.Context, name string) (imapread.Mailbox, error) {
@@ -34,6 +35,9 @@ func (m *mailbox) SearchAfter(_ context.Context, after uint32) ([]uint32, error)
 }
 
 func (m *mailbox) Fetch(_ context.Context, uid uint32, _ int) ([]byte, error) {
+	if m.onFetch != nil {
+		m.onFetch()
+	}
 	return []byte(m.mails[uid]), m.fail[uid]
 }
 
@@ -148,6 +152,15 @@ func TestAFailureKeepsWhatWasDoneAndNothingMore(t *testing.T) {
 	s = &store{err: broken}
 	if _, err := Pass(context.Background(), box, s, options); !errors.Is(err, broken) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAMailAnotherPassTookMeanwhileIsNotQueuedAgain(t *testing.T) {
+	box := &mailbox{validity: 7, mails: map[uint32]string{1: mail("one")}}
+	s := &store{}
+	box.onFetch = func() { s.state.UIDValidity, s.state.LastUID = 7, 3 }
+	if got := pass(t, box, s, options); got != (Report{}) || len(s.state.Items) != 0 || s.state.LastUID != 3 {
+		t.Fatalf("report %+v, queue %q, last %d", got, subjects(s), s.state.LastUID)
 	}
 }
 

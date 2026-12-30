@@ -191,7 +191,8 @@ jobs:
           set -euo pipefail
           title="main is red: a full-suite run failed"
           body="A $EVENT run of main at $SHA did not pass: $RUN_URL"
-          open="$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          # Only an issue this workflow opened: anyone can open one with the same title.
+          open="$(gh issue list --state open --author "app/github-actions" --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$open" ]; then
             gh issue comment "$open" --body "$body"
           else
