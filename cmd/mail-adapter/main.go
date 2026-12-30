@@ -1,5 +1,6 @@
-// Command mail-adapter is the adapter's program. Its one subcommand so far,
-// reader-mcp, is the reader seat's MCP server.
+// Command mail-adapter is the adapter's program. reader-mcp is the reader seat's MCP
+// server; serve is the host service the reader calls; fetch makes one pass over the
+// mailbox, and is run on a timer beside serve.
 package main
 
 import (
@@ -9,13 +10,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/adapterclient"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/config"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/readermcp"
 )
 
-const usage = "usage: mail-adapter reader-mcp"
+const usage = "usage: mail-adapter reader-mcp | serve | fetch"
 
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr))
@@ -23,10 +26,25 @@ func main() {
 
 // run is the program; it returns the exit code.
 func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != "reader-mcp" {
+	command := ""
+	if len(args) == 1 {
+		command = args[0]
+	}
+	var err error
+	switch command {
+	case "reader-mcp":
+		err = readerMCP(ctx, environ, stdin, stdout)
+	case "serve":
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		// A failure to log a failure has nowhere to go; the exit code stays as it is.
+		err = serve(ctx, environ, func(problem error) { report(stderr, 1, problem) }, func() {})
+	case "fetch":
+		err = fetchMail(ctx, environ, stdout)
+	default:
 		return report(stderr, 2, errors.New(usage))
 	}
-	if err := readerMCP(ctx, environ, stdin, stdout); err != nil {
+	if err != nil {
 		return report(stderr, 1, err)
 	}
 	return 0

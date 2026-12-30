@@ -9,6 +9,7 @@ import (
 
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/imapread"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/mailparse"
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/proxy"
 	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/sanitise"
 )
 
@@ -22,17 +23,27 @@ type Mailbox interface {
 	Fetch(ctx context.Context, uid uint32, limit int) ([]byte, error)
 }
 
-// Item is one mail waiting for the reader.
+// Item is one mail waiting for the reader; Served counts how often it was handed out.
 type Item struct {
-	ID   string
-	Mail sanitise.Sanitised
+	ID     string
+	Mail   sanitise.Sanitised
+	Served int
 }
 
-// State is the queue and how far the mailbox has been read.
+// Answer is what the reader said about one mail, waiting to be passed on.
+type Answer struct {
+	ID     string
+	Result proxy.Result
+}
+
+// State is the queue, the answers not yet passed on, and how far the mailbox has been
+// read. Dropped counts the mails given up because the reader never answered.
 type State struct {
 	UIDValidity uint32
 	LastUID     uint32
 	Items       []Item
+	Answers     []Answer
+	Dropped     int
 }
 
 // Store keeps the state. Update is whole: change sees the state as it is, zero before

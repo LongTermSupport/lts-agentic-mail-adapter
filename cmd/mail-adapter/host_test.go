@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/LongTermSupport/lts-agentic-mail-adapter/internal/adapterclient"
+)
+
+const word = "not a real one"
+
+// hostEnv is a whole host configuration whose mail server is a closed port on loopback.
+func hostEnv(t *testing.T) (environ []string, socket string) {
+	t.Helper()
+	// A socket address holds little more than a hundred bytes.
+	directory, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(directory); err != nil {
+			t.Errorf("RemoveAll: %v", err)
+		}
+	})
+	socket = filepath.Join(directory, "a.sock")
+	for name, value := range map[string]string{
+		"IMAP_HOST": "127.0.0.1", "IMAP_PORT": "1", "IMAP_TLS_NAME": "mail.example.org",
+		"IMAP_USER": "team@example.org", "IMAP_PASSWORD": word, "IMAP_MAILBOX": "INBOX",
+		"INBOX_ID": "team", "MAX_MESSAGE_BYTES": "1000", "BUDGET_PER_DAY": "5",
+		"BUDGET_PER_INBOX_PER_DAY": "5", "BUDGET_RESERVE": "0",
+		"BUDGET_STATE_FILE": filepath.Join(directory, "budget.json"),
+		"QUEUE_FILE":        filepath.Join(directory, "queue.json"),
+		"QUEUE_MAX":         "5", "SOCKET": socket, "READER_TOKEN": word,
+	} {
+		environ = append(environ, "MAIL_ADAPTER_"+name+"="+value)
+	}
+	return environ, socket
+}
+
+func TestServeListensOnTheSocketUntilStopped(t *testing.T) {
+	environ, socket := hostEnv(t)
+	// A socket left by an earlier run does not stop the start.
+	stale, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", socket)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	unix, ok := stale.(*net.UnixListener)
+	if !ok {
+		t.Fatalf("listener %T", stale)
+	}
+	unix.SetUnlinkOnClose(false)
+	if err := stale.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, environ, func(err error) { t.Log(err) }, func() { close(ready) }) }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("serve: %v", err)
+	}
+	info, err := os.Stat(socket)
+	if err != nil || info.Mode().Perm() != 0o660 {
+		t.Fatalf("socket %v, %v", info, err)
+	}
+	client, err := adapterclient.New(socket, word)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, found, err := client.Next(ctx); found || err != nil {
+		t.Fatalf("found %v, %v", found, err)
+	}
+	stop()
+	if err := <-done; err != nil && err != http.ErrServerClosed {
+		t.Fatalf("serve: %v", err)
+	}
+}
+
+func TestServeWillNotReplaceAFileThatIsNoSocket(t *testing.T) {
+	environ, socket := hostEnv(t)
+	if err := os.WriteFile(socket, []byte("kept"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	code, _, errs := exec(t, []string{"serve"}, environ, "")
+	if code != 1 || errs == "" {
+		t.Fatalf("code %d, errs %q", code, errs)
+	}
+}
+
+func TestFetchThatCannotReachTheServerSaysSoWithoutTheWords(t *testing.T) {
+	environ, _ := hostEnv(t)
+	code, out, errs := exec(t, []string{"fetch"}, environ, "")
+	if code != 1 || out != "" || errs == "" || strings.Contains(errs, word) {
+		t.Fatalf("code %d, out %q, errs %q", code, out, errs)
+	}
+}
+
+func TestServeAndFetchNeedTheirConfiguration(t *testing.T) {
+	for _, command := range []string{"serve", "fetch"} {
+		if code, out, errs := exec(t, []string{command}, nil, ""); code != 1 || out != "" || errs == "" {
+			t.Errorf("%s: code %d, out %q, errs %q", command, code, out, errs)
+		}
+	}
+}
