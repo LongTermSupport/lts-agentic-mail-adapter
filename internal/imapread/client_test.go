@@ -66,6 +66,10 @@ func serve(t *testing.T, conn net.Conn, script []step, done chan<- struct{}) {
 			return
 		}
 	}
+	// A server that has nothing more to say stays connected until the client leaves.
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Errorf("draining: %v", err)
+	}
 }
 
 func ok(want, untagged string) step { return step{want, untagged + "{tag} OK done\r\n"} }
