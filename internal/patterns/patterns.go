@@ -24,6 +24,15 @@ type Rule struct {
 	Kind         Kind
 	Pattern      string
 	ApprovalNone bool
+	// PerDay is the most mails a day the pattern sends without a human. An allow with
+	// ApprovalNone states it, and no other rule may.
+	PerDay int
+}
+
+// Cap is the daily limit of one pattern that sends without a human.
+type Cap struct {
+	Pattern string
+	PerDay  int
 }
 
 // Decision is what a recipient's send needs.
@@ -67,6 +76,7 @@ type rule struct {
 	local  string // the exact local, or the prefix
 	domain string // the domain, or the parent domain of formSubs
 	none   bool
+	limit  Cap // set when none is
 }
 
 // Set is a parsed list of rules, in the order they were given.
@@ -99,7 +109,11 @@ func parseRule(r Rule) (rule, error) {
 		return rule{}, err
 	}
 	p.kind, p.none = r.Kind, r.ApprovalNone
+	if r.ApprovalNone != (r.PerDay > 0) || r.PerDay < 0 {
+		return rule{}, fmt.Errorf("approval = none and a daily limit above nought go together, or neither")
+	}
 	if p.none {
+		p.limit = Cap{Pattern: r.Pattern, PerDay: r.PerDay}
 		if err := checkNoApproval(p); err != nil {
 			return rule{}, err
 		}
@@ -198,6 +212,17 @@ func (r rule) matches(addr string) bool {
 		return strings.HasPrefix(local, r.local) && domain == r.domain
 	}
 	return false
+}
+
+// Caps are the daily limits of the patterns that let a send to addr through without a human.
+func (s Set) Caps(addr string) []Cap {
+	var out []Cap
+	for _, r := range s.rules {
+		if r.kind == Allow && r.none && r.matches(addr) {
+			out = append(out, r.limit)
+		}
+	}
+	return out
 }
 
 // withoutTag is addr with a plus tag stripped from its local part, addr itself when it has none.

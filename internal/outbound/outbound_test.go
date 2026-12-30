@@ -3,7 +3,9 @@ package outbound
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +57,7 @@ func msg(sender, text string) request.Message {
 
 func policy(t *testing.T, rules []patterns.Rule) Policy {
 	t.Helper()
-	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn, AutoPerDay: 100}, rules)
+	p, err := LoadPolicy(Mailbox{Address: mailbox, Channel: "mail", Use: UseOwn, AutoPerDay: 100}, rules)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +66,12 @@ func policy(t *testing.T, rules []patterns.Rule) Policy {
 
 func openLedger(t *testing.T, path string) *ledger.Ledger {
 	t.Helper()
-	l, err := ledger.Open(path)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := ledger.Create(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l, err := ledger.Open(path, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +98,32 @@ func newDecider(t *testing.T, rules []patterns.Rule, v approval.Verifier) *Decid
 }
 
 func allow(p string, none bool) patterns.Rule {
-	return patterns.Rule{Kind: patterns.Allow, Pattern: p, ApprovalNone: none}
+	r := patterns.Rule{Kind: patterns.Allow, Pattern: p, ApprovalNone: none}
+	if none {
+		r.PerDay = 100
+	}
+	return r
+}
+
+func TestAPatternsDailyLimitSendsTheNextToAHuman(t *testing.T) {
+	rule := allow("*@example.org", true)
+	rule.PerDay = 1
+	d := newDecider(t, []patterns.Rule{rule}, &fakeVerifier{})
+	s := &fakeSender{}
+	for i, want := range []Status{StatusSend, StatusNeedsApproval} {
+		in := Inbound{RequestID: "$r" + strconv.Itoa(i), Msg: msg(coord, body("a@example.org", "Text"))}
+		if res, err := d.Process(context.Background(), true, s, in); err != nil || res.Status != want {
+			t.Errorf("send %d: %v, %v, want %v", i, res.Status, err, want)
+		}
+	}
+}
+
+func TestARequestForAnotherChannelIsRefused(t *testing.T) {
+	d := newDecider(t, []patterns.Rule{allow("*@example.org", true)}, &fakeVerifier{})
+	other := strings.Replace(body("a@example.org", "Text"), `"channel":"mail"`, `"channel":"chat"`, 1)
+	if res := d.Decide(context.Background(), "$r", msg(coord, other), ""); res.Status != StatusRefused || res.Reason != ReasonRequest {
+		t.Errorf("got %v %q", res.Status, res.Reason)
+	}
 }
 
 // human is a verified human's approval of the draft whose hash is given.

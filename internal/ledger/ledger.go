@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -54,6 +55,15 @@ type Attempt struct {
 	Drift time.Duration
 	// AutoPerDay is the most attempts with no approval in one day (UTC). It binds those only.
 	AutoPerDay int
+	// Caps are the patterns that let an attempt with no approval through, each with its own
+	// limit for the day. They bind those only too.
+	Caps []Cap
+}
+
+// Cap is one pattern's limit of attempts with no approval in one day (UTC).
+type Cap struct {
+	Pattern string
+	PerDay  int
 }
 
 const (
@@ -71,6 +81,7 @@ type record struct {
 	ApprovedAt time.Time `json:"approved_at,omitzero"`
 	Hash       string    `json:"hash,omitempty"`
 	At         time.Time `json:"at,omitzero"`
+	Patterns   []string  `json:"patterns,omitempty"`
 }
 
 type requestState struct {
@@ -85,27 +96,64 @@ type Ledger struct {
 	failed   error
 	requests map[string]requestState
 	used     map[string]bool
-	// running holds the requests whose submission this process has begun and not ended.
+	// running holds the requests whose last attempt has neither an end nor an outcome.
 	running map[string]bool
-	// auto counts the attempts with no approval, by day.
-	auto map[string]int
+	// auto counts the attempts with no approval, by day; matched counts them by day and pattern.
+	auto    map[string]int
+	matched map[string]int
 }
+
+// matchedKey is what matched counts under.
+func matchedKey(at time.Time, pattern string) string { return day(at) + " " + pattern }
 
 // day is the day an attempt counts against.
 func day(at time.Time) string { return at.UTC().Format(time.DateOnly) }
 
-// Open reads the ledger at path, creating an empty one, and holds it until Close. A ledger another
-// process holds, or a damaged one, is an error.
-func Open(path string) (*Ledger, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+// Create makes the empty ledger at path, once, when a sender is first installed. An existing
+// file is an error.
+func Create(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	if err := errors.Join(f.Sync(), f.Close(), syncDir(filepath.Dir(path))); err != nil {
+		return fmt.Errorf("ledger: %w", err)
+	}
+	return nil
+}
+
+// Open reads the ledger at path and holds it until Close. It never makes one: a wrong path would
+// give an empty ledger, which has forgotten every approval used. A missing ledger, one another
+// process holds, or a damaged one, is an error. An attempt with no end on disk was cut off, and
+// is recorded as ended at now.
+func Open(path string, now time.Time) (*Ledger, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("ledger: %w", err)
 	}
-	l := &Ledger{file: f, requests: map[string]requestState{}, used: map[string]bool{}, running: map[string]bool{}, auto: map[string]int{}}
-	if err := l.load(path); err != nil {
+	l := &Ledger{
+		file: f, requests: map[string]requestState{}, used: map[string]bool{},
+		running: map[string]bool{}, auto: map[string]int{}, matched: map[string]int{},
+	}
+	err = l.load(path)
+	if err == nil {
+		err = l.endCutOff(now)
+	}
+	if err != nil {
 		return nil, errors.Join(fmt.Errorf("ledger: %s: %w", path, err), f.Close())
 	}
 	return l, nil
+}
+
+// endCutOff records the end of every attempt that has none: only the process that began one
+// could still be running it, and this one now holds the ledger.
+func (l *Ledger) endCutOff(now time.Time) error {
+	for request := range l.running {
+		if err := l.Ended(request, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (l *Ledger) load(path string) error {
@@ -221,10 +269,14 @@ func (l *Ledger) apply(r record) {
 		delete(l.running, r.Request)
 	default:
 		s.last = r.At
+		l.running[r.Request] = true
 		if r.Approval != "" {
 			l.used[r.Approval] = true
 		} else {
 			l.auto[day(r.At)]++
+			for _, p := range r.Patterns {
+				l.matched[matchedKey(r.At, p)]++
+			}
 		}
 	}
 	l.requests[r.Request] = s
@@ -266,7 +318,7 @@ func (l *Ledger) writeHeld(r record) error {
 // It refuses a request already sent (ErrSent), an approval already used, for any request
 // (ErrApprovalUsed), a request whose earlier attempt has no outcome unless that attempt has
 // ended and the approval was given after it, by more than the drift (ErrNeedsNewApproval), and
-// an attempt with no approval past the day's limit (ErrDayLimit). The caller then calls Sent,
+// an attempt with no approval past a limit of the day (ErrDayLimit). The caller then calls Sent,
 // or Ended when the outcome is not known.
 func (l *Ledger) Begin(a Attempt) error {
 	l.mu.Lock()
@@ -280,17 +332,29 @@ func (l *Ledger) Begin(a Attempt) error {
 			return ErrNeedsNewApproval
 		}
 	}
-	if a.ApprovalID == "" && a.AutoPerDay > 0 && l.auto[day(a.At)] >= a.AutoPerDay {
+	if a.ApprovalID == "" && l.fullHeld(a) {
 		return ErrDayLimit
 	}
-	err := l.writeHeld(record{
+	r := record{
 		V: version, Kind: kindAttempt, Request: a.RequestID, Approval: a.ApprovalID,
 		ApprovedAt: a.ApprovedAt.UTC(), Hash: a.Hash, At: a.At.UTC(),
-	})
-	if err == nil {
-		l.running[a.RequestID] = true
 	}
-	return err
+	if a.ApprovalID == "" {
+		for _, c := range a.Caps {
+			r.Patterns = append(r.Patterns, c.Pattern)
+		}
+		slices.Sort(r.Patterns)
+		r.Patterns = slices.Compact(r.Patterns)
+	}
+	return l.writeHeld(r)
+}
+
+// fullHeld is whether a limit of a's day is reached, for a caller that holds mu.
+func (l *Ledger) fullHeld(a Attempt) bool {
+	if a.AutoPerDay > 0 && l.auto[day(a.At)] >= a.AutoPerDay {
+		return true
+	}
+	return slices.ContainsFunc(a.Caps, func(c Cap) bool { return l.matched[matchedKey(a.At, c.Pattern)] >= c.PerDay })
 }
 
 // Ended records that the submission of the request's last attempt is over with no known
@@ -299,14 +363,15 @@ func (l *Ledger) Ended(requestID string, at time.Time) error {
 	return l.write(record{V: version, Kind: kindEnded, Request: requestID, At: at.UTC()})
 }
 
-// Auto is how many attempts with no approval the day of at holds.
-func (l *Ledger) Auto(at time.Time) (int, error) {
+// Full is whether an attempt of a with no approval would be past a limit of its day. Only its
+// time and limits are read.
+func (l *Ledger) Full(a Attempt) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.failed != nil {
-		return 0, l.failed
+		return false, l.failed
 	}
-	return l.auto[day(at)], nil
+	return l.fullHeld(a), nil
 }
 
 // Sent records that the submission service took the request's last attempt.

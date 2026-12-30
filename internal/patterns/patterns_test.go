@@ -1,6 +1,9 @@
 package patterns
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // Unit D, task D2: the recipient patterns and the order a decision is made in. A pattern is read
 // strictly (a malformed one refuses the whole list), `*` never crosses `@` except as the whole
@@ -17,8 +20,31 @@ func mustParse(t *testing.T, rules ...Rule) Set {
 }
 
 func allow(p string) Rule     { return Rule{Kind: Allow, Pattern: p} }
-func allowNone(p string) Rule { return Rule{Kind: Allow, Pattern: p, ApprovalNone: true} }
-func exclude(p string) Rule   { return Rule{Kind: Exclude, Pattern: p} }
+func allowNone(p string) Rule { return Rule{Kind: Allow, Pattern: p, ApprovalNone: true, PerDay: 5} }
+
+func TestADailyLimitGoesWithApprovalNoneAndNothingElse(t *testing.T) {
+	for name, r := range map[string]Rule{
+		"no limit":                {Kind: Allow, Pattern: "a@example.org", ApprovalNone: true},
+		"a negative one":          {Kind: Allow, Pattern: "a@example.org", ApprovalNone: true, PerDay: -1},
+		"a limit on an allow":     {Kind: Allow, Pattern: "a@example.org", PerDay: 1},
+		"a limit on an exclusion": {Kind: Exclude, Pattern: "a@example.org", PerDay: 1},
+	} {
+		if _, err := Parse([]Rule{r}); err == nil {
+			t.Errorf("%s was taken", name)
+		}
+	}
+	set, err := Parse([]Rule{
+		allowNone("a@example.org"), allow("*@example.org"), allowNone("*@example.org"), allowNone("b@example.org"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Cap{{Pattern: "a@example.org", PerDay: 5}, {Pattern: "*@example.org", PerDay: 5}}
+	if got := set.Caps("a@example.org"); !slices.Equal(got, want) {
+		t.Errorf("caps %v, want %v", got, want)
+	}
+}
+func exclude(p string) Rule { return Rule{Kind: Exclude, Pattern: p} }
 
 func TestEachPatternFormMatchesWhatItNames(t *testing.T) {
 	for name, tc := range map[string]struct {

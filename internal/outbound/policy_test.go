@@ -15,27 +15,28 @@ func TestAPolicyIsRefusedWhole(t *testing.T) {
 		mailbox Mailbox
 		rules   []patterns.Rule
 	}{
-		"no mailbox":            {Mailbox{Use: UseOwn}, good},
-		"no address":            {Mailbox{Address: "team", Use: UseOwn}, good},
-		"not the canonical one": {Mailbox{Address: "Team@Example.org", Use: UseOwn}, good},
-		"a header in it":        {Mailbox{Address: "team@example.org\r\nBcc: x@example.invalid", Use: UseOwn}, good},
-		"no use stated":         {Mailbox{Address: mailbox}, good},
-		"an unknown use":        {Mailbox{Address: mailbox, Use: 99}, good},
-		"a malformed pattern":   {Mailbox{Address: mailbox, Use: UseOwn}, []patterns.Rule{allow("ok.org", false)}},
+		"no mailbox":            {Mailbox{Channel: "mail", Use: UseOwn}, good},
+		"no address":            {Mailbox{Address: "team", Channel: "mail", Use: UseOwn}, good},
+		"not the canonical one": {Mailbox{Address: "Team@Example.org", Channel: "mail", Use: UseOwn}, good},
+		"a header in it":        {Mailbox{Address: "team@example.org\r\nBcc: x@example.invalid", Channel: "mail", Use: UseOwn}, good},
+		"no channel":            {Mailbox{Address: mailbox, Use: UseOwn}, good},
+		"no use stated":         {Mailbox{Address: mailbox, Channel: "mail"}, good},
+		"an unknown use":        {Mailbox{Address: mailbox, Channel: "mail", Use: 99}, good},
+		"a malformed pattern":   {Mailbox{Address: mailbox, Channel: "mail", Use: UseOwn}, []patterns.Rule{allow("ok.org", false)}},
 	} {
 		if _, err := LoadPolicy(tc.mailbox, tc.rules); err == nil {
 			t.Errorf("%s: the policy loaded", name)
 		}
 	}
 	for _, use := range []Use{UseOwn, UseShared} {
-		if _, err := LoadPolicy(Mailbox{Address: mailbox, Use: use}, good); err != nil {
+		if _, err := LoadPolicy(Mailbox{Address: mailbox, Channel: "mail", Use: use}, good); err != nil {
 			t.Errorf("a good policy of use %d was refused: %v", use, err)
 		}
 	}
 }
 
 func TestASharedMailboxTakesNoRuleThatSkipsTheHuman(t *testing.T) {
-	shared := Mailbox{Address: mailbox, Use: UseShared}
+	shared := Mailbox{Address: mailbox, Channel: "mail", Use: UseShared}
 	for name, rules := range map[string][]patterns.Rule{
 		"alone":          {allow("a@ok.org", true)},
 		"after another":  {allow("*@kept.org", false), allow("*@ok.org", true)},

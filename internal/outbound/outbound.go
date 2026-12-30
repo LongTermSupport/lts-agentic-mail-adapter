@@ -78,6 +78,7 @@ type Result struct {
 
 	grant      approval.Grant // the approval a cleared request rests on, empty when it needed none
 	autoPerDay int            // the day's limit of sends without a human
+	caps       []ledger.Cap   // and each matching pattern's
 	fault      error          // why the ledger could not answer
 }
 
@@ -123,6 +124,9 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 	if policy.mailbox == "" {
 		return refuse(res, ReasonConfig)
 	}
+	if req.Channel != policy.channel {
+		return refuse(res, ReasonRequest)
+	}
 	to, err := address.Canonical([]string{req.To})
 	if err != nil {
 		return refuse(res, ReasonRecipient)
@@ -148,7 +152,7 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 		return refuse(res, ReasonAlreadySent)
 	}
 	if decision == patterns.SendWithoutHuman && state == ledger.StateNew {
-		if cleared, done := d.withoutHuman(res, policy.autoPerDay); done {
+		if cleared, done := d.withoutHuman(res, policy.autoPerDay, policy.set.Caps(to)); done {
 			return cleared
 		}
 	}
@@ -165,18 +169,27 @@ func (d *Decider) Decide(ctx context.Context, requestID string, m request.Messag
 	return res
 }
 
-// withoutHuman decides a request its recipient's rule lets through unapproved. Past the day's
-// limit it decides nothing, and a human approves as for any other recipient.
-func (d *Decider) withoutHuman(res Result, limit int) (Result, bool) {
-	sent, err := d.Ledger.Auto(d.Now())
+// withoutHuman decides a request its recipient's rule lets through unapproved. Past a limit of
+// the day, the mailbox's or a matching pattern's, it decides nothing, and a human approves as for
+// any other recipient.
+func (d *Decider) withoutHuman(res Result, limit int, patternCaps []patterns.Cap) (Result, bool) {
+	caps := make([]ledger.Cap, 0, len(patternCaps))
+	for _, c := range patternCaps {
+		caps = append(caps, ledger.Cap(c))
+	}
+	// A mailbox with no limit of its own sends nothing unapproved.
+	if limit <= 0 {
+		return res, false
+	}
+	full, err := d.Ledger.Full(ledger.Attempt{At: d.Now(), AutoPerDay: limit, Caps: caps})
 	switch {
 	case err != nil:
 		res.fault = err
 		return refuse(res, ReasonLedger), true
-	case sent >= limit:
+	case full:
 		return res, false
 	}
-	res.Status, res.autoPerDay = StatusSend, limit
+	res.Status, res.autoPerDay, res.caps = StatusSend, limit, caps
 	return res, true
 }
 

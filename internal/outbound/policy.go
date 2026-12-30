@@ -19,10 +19,11 @@ const (
 	UseOwn
 )
 
-// Mailbox is a sending mailbox: its address in canonical form, who it serves, and how many mails
-// a day it sends without a human.
+// Mailbox is a sending mailbox: its address in canonical form, the channel a request names it
+// by, who it serves, and how many mails a day it sends without a human.
 type Mailbox struct {
 	Address    string
+	Channel    string
 	Use        Use
 	AutoPerDay int
 }
@@ -31,6 +32,7 @@ type Mailbox struct {
 // patterns. Build it with LoadPolicy; the zero Policy sends nothing.
 type Policy struct {
 	mailbox    string
+	channel    string
 	set        patterns.Set
 	autoPerDay int
 }
@@ -46,6 +48,9 @@ func LoadPolicy(m Mailbox, rules []patterns.Rule) (Policy, error) {
 	if canonical != m.Address {
 		return Policy{}, fmt.Errorf("outbound: the sending mailbox %q is not in its canonical form %q", m.Address, canonical)
 	}
+	if m.Channel == "" {
+		return Policy{}, fmt.Errorf("outbound: the sending mailbox %s names no channel", m.Address)
+	}
 	if err := checkUse(m.Use, rules); err != nil {
 		return Policy{}, fmt.Errorf("outbound: the policy of %s: %w", m.Address, err)
 	}
@@ -53,7 +58,7 @@ func LoadPolicy(m Mailbox, rules []patterns.Rule) (Policy, error) {
 	if err != nil {
 		return Policy{}, fmt.Errorf("outbound: the policy of %s: %w", m.Address, err)
 	}
-	return Policy{mailbox: m.Address, set: set, autoPerDay: m.AutoPerDay}, nil
+	return Policy{mailbox: m.Address, channel: m.Channel, set: set, autoPerDay: m.AutoPerDay}, nil
 }
 
 func checkUse(u Use, rules []patterns.Rule) error {

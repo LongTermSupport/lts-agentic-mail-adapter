@@ -159,7 +159,7 @@ func TestASecondApprovalDoesNotSendWhileTheFirstSubmissionRuns(t *testing.T) {
 
 func TestSendsWithoutAHumanStopAtTheDaysLimit(t *testing.T) {
 	d := newDecider(t, nil, &fakeVerifier{})
-	p, err := LoadPolicy(Mailbox{Address: mailbox, Use: UseOwn, AutoPerDay: 2}, []patterns.Rule{allow("*@x.org", true)})
+	p, err := LoadPolicy(Mailbox{Address: mailbox, Channel: "mail", Use: UseOwn, AutoPerDay: 2}, []patterns.Rule{allow("*@x.org", true)})
 	if err != nil {
 		t.Fatal(err)
 	}

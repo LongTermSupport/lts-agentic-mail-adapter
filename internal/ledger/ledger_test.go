@@ -4,7 +4,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,7 +20,18 @@ var t0 = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
 func open(t *testing.T, path string) *Ledger {
 	t.Helper()
-	l, err := Open(path)
+	return openAt(t, path, t0)
+}
+
+// openAt opens the ledger at path at the given time, creating it first when it is not there.
+func openAt(t *testing.T, path string, now time.Time) *Ledger {
+	t.Helper()
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		if err := Create(path); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+	l, err := Open(path, now)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -129,13 +143,89 @@ func TestAttemptsWithNoApprovalAreLimitedByDayAcrossRestarts(t *testing.T) {
 	closeIt(t, l)
 	l = open(t, path)
 	defer closeIt(t, l)
-	if n, err := l.Auto(t0); err != nil || n != 1 {
-		t.Errorf("Auto = %d, %v", n, err)
+	if full, err := l.Full(auto("$r2", t0)); err != nil || !full {
+		t.Errorf("Full = %t, %v", full, err)
 	}
 	if err := l.Begin(auto("$r2", t0.Add(time.Hour))); !errors.Is(err, ErrDayLimit) {
 		t.Errorf("past the limit: %v", err)
 	}
 	begin(t, l, auto("$r3", t0.Add(24*time.Hour)))
+}
+
+func TestEachPatternIsLimitedByDayAcrossRestarts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := open(t, path)
+	auto := func(request string, patterns ...string) Attempt {
+		a := Attempt{RequestID: request, Hash: "h", At: t0, AutoPerDay: 100}
+		for _, p := range patterns {
+			a.Caps = append(a.Caps, Cap{Pattern: p, PerDay: 1})
+		}
+		return a
+	}
+	// The same pattern twice counts once.
+	begin(t, l, auto("$r1", "*@a.org", "*@a.org"))
+	closeIt(t, l)
+	l = open(t, path)
+	defer closeIt(t, l)
+	if err := l.Begin(auto("$r2", "*@b.org", "*@a.org")); !errors.Is(err, ErrDayLimit) {
+		t.Errorf("past one pattern's limit: %v", err)
+	}
+	begin(t, l, auto("$r3", "*@b.org"))
+}
+
+func TestAnAttemptACrashCutOffEndsWhenTheLedgerIsNextOpened(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := open(t, path)
+	begin(t, l, approved("$r", "$a1", t0))
+	closeIt(t, l)
+	closeIt(t, openAt(t, path, t0.Add(time.Hour)))
+	// A later opening does not move the end.
+	l = openAt(t, path, t0.Add(48*time.Hour))
+	defer closeIt(t, l)
+	again := Attempt{RequestID: "$r", ApprovalID: "$a2", ApprovedAt: t0.Add(30 * time.Minute), Hash: "h", At: t0.Add(49 * time.Hour)}
+	if err := l.Begin(again); !errors.Is(err, ErrNeedsNewApproval) {
+		t.Errorf("an approval given while the attempt may have run: %v", err)
+	}
+	again.ApprovedAt = t0.Add(time.Hour + time.Second)
+	begin(t, l, again)
+}
+
+func TestOnlyCreateMakesALedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger")
+	if _, err := Open(path, t0); err == nil {
+		t.Error("a ledger that is not there opened")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("opening made the file: %v", err)
+	}
+	if err := Create(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(path); err == nil {
+		t.Error("a ledger that is there was created again")
+	}
+}
+
+func TestConcurrentAttemptsTakeTheLastPlaceOnce(t *testing.T) {
+	l := open(t, filepath.Join(t.TempDir(), "ledger"))
+	defer closeIt(t, l)
+	var group sync.WaitGroup
+	var taken atomic.Int32
+	for i := range 20 {
+		group.Go(func() {
+			err := l.Begin(Attempt{RequestID: "$r" + strconv.Itoa(i), Hash: "h", At: t0, AutoPerDay: 1})
+			switch {
+			case err == nil:
+				taken.Add(1)
+			case !errors.Is(err, ErrDayLimit):
+				t.Errorf("Begin: %v", err)
+			}
+		})
+	}
+	group.Wait()
+	if taken.Load() != 1 {
+		t.Errorf("%d attempts took one place", taken.Load())
+	}
 }
 
 func TestASentRequestIsNeverAttemptedAgain(t *testing.T) {
@@ -205,7 +295,7 @@ func TestADamagedLedgerDoesNotOpen(t *testing.T) {
 	} {
 		path := filepath.Join(t.TempDir(), "ledger")
 		appendRaw(t, path, text)
-		if l, err := Open(path); err == nil {
+		if l, err := Open(path, t0); err == nil {
 			t.Errorf("%s: the ledger opened", name)
 			closeIt(t, l)
 		}
@@ -218,7 +308,7 @@ func TestADamagedLedgerDoesNotOpen(t *testing.T) {
 func TestOneProcessHoldsTheLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ledger")
 	l := open(t, path)
-	if second, err := Open(path); err == nil {
+	if second, err := Open(path, t0); err == nil {
 		t.Error("a second opener got the ledger while it was held")
 		closeIt(t, second)
 	}
@@ -246,8 +336,8 @@ func TestAFailedWriteStopsTheLedger(t *testing.T) {
 }
 
 func TestALedgerThatCannotBeOpenedIsAnError(t *testing.T) {
-	if _, err := Open(filepath.Join(t.TempDir(), "missing", "ledger")); err == nil {
-		t.Error("a ledger in a directory that is not there opened")
+	if err := Create(filepath.Join(t.TempDir(), "missing", "ledger")); err == nil {
+		t.Error("a ledger was made in a directory that is not there")
 	}
 }
 

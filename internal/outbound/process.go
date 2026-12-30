@@ -50,7 +50,7 @@ func (d *Decider) Process(ctx context.Context, enabled bool, s Sender, in Inboun
 	}
 	err := d.Ledger.Begin(ledger.Attempt{
 		RequestID: in.RequestID, ApprovalID: res.grant.EventID, ApprovedAt: res.grant.At,
-		Hash: res.DraftHash, At: d.Now(), Drift: approval.MaxClockDrift, AutoPerDay: res.autoPerDay,
+		Hash: res.DraftHash, At: d.Now(), Drift: approval.MaxClockDrift, AutoPerDay: res.autoPerDay, Caps: res.caps,
 	})
 	switch {
 	case errors.Is(err, ledger.ErrSent):
